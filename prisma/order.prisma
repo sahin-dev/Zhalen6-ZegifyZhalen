@@ -1,6 +1,7 @@
 enum OrderStatus {
   pending
   accepted
+  on_the_way
   cancelled
   waiting_for_admin_approval
   approved
@@ -9,7 +10,7 @@ enum OrderStatus {
 }
 
 model Order {
-  id               String      @id @default(uuid())
+  id               String      @id @default(uuid()) @map("_id")
   user_id          String
   status           OrderStatus @default(pending)
   total            Float
@@ -18,24 +19,55 @@ model Order {
 
   user User @relation(references: [id], fields: [user_id], onDelete: Restrict)
 
-  items     OrderItem[]
-  logs      OrderLog[]
-  payment   Payment?
-  refund    RefundRequest?
-  createdAt DateTime       @default(now())
-  updatedAt DateTime       @updatedAt
+  items           OrderItem[]
+  logs            OrderLog[]
+  payment         Payment?
+  refund          RefundRequest?
+  seller_transfer SellerTransfer?
+  createdAt       DateTime        @default(now())
+  updatedAt       DateTime        @updatedAt
 
-  @@index([id, user_id])
+  @@index([user_id])
   @@map("orders")
 }
 
+enum SellerTransferStatus {
+  PENDING
+  TRANSFERRED
+  REVERSAL_PENDING
+  REVERSED
+}
+
+model SellerTransfer {
+  id                   String               @id @default(uuid()) @map("_id")
+  order_id             String               @unique
+  seller_id            String
+  stripe_account_id    String
+  charge_id            String
+  currency             String
+  subtotal_minor       Int
+  processing_fee_minor Int
+  amount_minor         Int
+  status               SellerTransferStatus @default(PENDING)
+  transfer_id          String?              @unique
+  reversal_id          String?              @unique
+  last_error           String?
+  order                Order                @relation(fields: [order_id], references: [id], onDelete: Restrict)
+  createdAt            DateTime             @default(now())
+  updatedAt            DateTime             @updatedAt
+
+  @@index([status, updatedAt])
+  @@map("seller_transfers")
+}
+
 model OrderItem {
-  id                   String   @id @default(uuid())
+  id                   String   @id @default(uuid()) @map("_id")
   order_id             String
   item_image_urls      String[]
   item_title           String
   item_category_name   String
   item_available_sizes String
+  item_selected_size   String?
   item_unit_price      Float
   item_quantity        String
   product_id           String?
@@ -46,12 +78,12 @@ model OrderItem {
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
-  @@index([id, order_id, seller_id])
+  @@index([order_id, seller_id])
   @@map("order_items")
 }
 
 model OrderLog {
-  id       String @id @default(uuid())
+  id       String @id @default(uuid()) @map("_id")
   order_id String
   title    String
   order    Order  @relation(fields: [order_id], references: [id], onDelete: Cascade)
@@ -59,12 +91,12 @@ model OrderLog {
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
-  @@index([id, order_id])
+  @@index([order_id])
   @@map("order_logs")
 }
 
 model RefundRequest {
-  id         String       @id @default(uuid())
+  id         String       @id @default(uuid()) @map("_id")
   order_id   String       @unique
   user_id    String
   reason     String

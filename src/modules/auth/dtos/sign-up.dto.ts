@@ -5,7 +5,10 @@ import {
   IsOptional,
   Matches,
   IsIn,
+  IsBoolean,
+  Equals,
 } from 'class-validator';
+import { Transform } from 'class-transformer';
 
 export class SignUpDto {
   @IsString()
@@ -15,10 +18,15 @@ export class SignUpDto {
   @IsEmail()
   email: string;
 
+  // A blank phone field from the app means "not provided".
+  @Transform(({ value }: { value: unknown }) =>
+    typeof value === 'string' && value.trim() === '' ? undefined : value,
+  )
+  @IsOptional()
   @Matches(/^\+?[1-9]\d{6,14}$/, {
     message: 'phone must be a valid international phone number',
   })
-  phone: string;
+  phone?: string;
 
   @IsString()
   @MinLength(8)
@@ -39,4 +47,11 @@ export class SignUpDto {
   @IsOptional()
   @IsString()
   avatar_url?: string;
+
+  @IsBoolean()
+  @Equals(true, {
+    message:
+      'You must accept the Terms and Privacy Policy to create an account',
+  })
+  accepted_terms: true;
 }

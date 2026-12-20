@@ -8,11 +8,12 @@ import {
   Query,
 } from '@nestjs/common';
 import { CurrentUser, Roles } from '../../common/decorators';
-import { PaginationQueryDto } from '../../common/dtos';
 import {
   CreateOrderDto,
   CreateRefundDto,
+  OrderQueryDto,
   ReviewRefundDto,
+  RefundQueryDto,
   UpdateOrderStatusDto,
 } from './dto/create-order.dto';
 import { OrderService } from './order.service';
@@ -41,10 +42,15 @@ export class OrderController {
   listMine(
     @CurrentUser('sub') userId: string,
     @CurrentUser('role') role: string,
-    @Query() query: PaginationQueryDto,
-    @Query('status') status?: string,
+    @Query() query: OrderQueryDto,
   ) {
-    return this.orderService.listForUser(userId, role, query, status);
+    return this.orderService.listForUser(userId, role, query, query.status);
+  }
+
+  @Get('quote')
+  @Roles('BUYER')
+  quote(@CurrentUser('sub') userId: string) {
+    return this.orderService.quote(userId);
   }
 
   @Get('stats')
@@ -53,13 +59,34 @@ export class OrderController {
     return this.orderService.getStats();
   }
 
+  @Get('refunds')
+  @Roles('ADMIN', 'SUPER_ADMIN')
+  listRefunds(@Query() query: RefundQueryDto) {
+    return this.orderService.listRefunds(query);
+  }
+
+  @Get('payouts')
+  @Roles('ADMIN', 'SUPER_ADMIN')
+  listPayouts(@Query() query: OrderQueryDto) {
+    return this.orderService.listPayouts(query);
+  }
+
+  @Post(':id/payout')
+  @Roles('ADMIN', 'SUPER_ADMIN')
+  retryPayout(@Param('id') id: string) {
+    return this.orderService.retryPayout(id);
+  }
+
+  @Post(':id/payout/reverse')
+  @Roles('ADMIN', 'SUPER_ADMIN')
+  retryPayoutReversal(@Param('id') id: string) {
+    return this.orderService.retryPayoutReversal(id);
+  }
+
   @Get()
   @Roles('ADMIN', 'SUPER_ADMIN')
-  listAll(
-    @Query() query: PaginationQueryDto,
-    @Query('status') status?: string,
-  ) {
-    return this.orderService.listAll(query, status);
+  listAll(@Query() query: OrderQueryDto) {
+    return this.orderService.listAll(query, query.status);
   }
 
   @Get(':id')
@@ -105,5 +132,11 @@ export class OrderController {
     @Body() dto: ReviewRefundDto,
   ) {
     return this.orderService.reviewRefund(refundId, dto);
+  }
+
+  @Post('refunds/:refundId/retry')
+  @Roles('ADMIN', 'SUPER_ADMIN')
+  retryRefund(@Param('refundId') refundId: string) {
+    return this.orderService.retryRefund(refundId);
   }
 }

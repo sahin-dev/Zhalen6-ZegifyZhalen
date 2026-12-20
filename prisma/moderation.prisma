@@ -1,0 +1,31 @@
+model UserBlock {
+  id         String   @id @default(uuid()) @map("_id")
+  blocker_id String
+  blocked_id String
+  blocker    User     @relation("Blocker", fields: [blocker_id], references: [id], onDelete: Cascade)
+  blocked    User     @relation("Blocked", fields: [blocked_id], references: [id], onDelete: Cascade)
+  createdAt  DateTime @default(now())
+
+  @@unique([blocker_id, blocked_id])
+  @@index([blocked_id])
+  @@map("user_blocks")
+}
+
+model ModerationReport {
+  id               String                 @id @default(uuid()) @map("_id")
+  reporter_id      String
+  target_type      ModerationTargetType
+  target_id        String
+  reported_user_id String?
+  reason           String
+  details          String?
+  status           ModerationReportStatus @default(OPEN)
+  reporter         User                   @relation("ReportAuthor", fields: [reporter_id], references: [id], onDelete: Cascade)
+  createdAt        DateTime               @default(now())
+  updatedAt        DateTime               @updatedAt
+
+  @@index([reporter_id, createdAt])
+  @@index([target_type, target_id])
+  @@index([reported_user_id, status])
+  @@map("moderation_reports")
+}

@@ -5,14 +5,43 @@ export class ProductResponseDto {
   image_urls: string[];
   price: number;
   sizes: string;
-  verified: boolean;
+  is_published: boolean;
+  is_featured: boolean;
+  is_exclusive: boolean;
   verification_document_url?: string | null;
   stock: number;
+  average_rating: number;
+  review_count: number;
+  favorite_count?: number;
+  units_ordered?: number;
+  order_count?: number;
+  order_value?: number;
+  promotion?: ProductPromotionDto;
   brand_id: string;
   category_id: string;
   seller_id: string;
+  brand?: BrandDto;
+  category?: ProductCategoryDto;
+  seller?: ProductSellerDto;
+  is_favorite?: boolean;
+  favorited_at?: Date;
   createdAt: Date;
   updatedAt: Date;
+}
+
+export class ProductSellerDto {
+  id: string;
+  full_name: string;
+  avatar_url?: string | null;
+  address?: string | null;
+}
+
+export class ProductPromotionDto {
+  id: string;
+  plan: string;
+  starts_at?: Date | null;
+  ends_at?: Date | null;
+  priority: number;
 }
 
 export class ProductCategoryDto {

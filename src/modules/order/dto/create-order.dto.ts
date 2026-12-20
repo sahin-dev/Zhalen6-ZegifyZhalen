@@ -1,4 +1,22 @@
 import { IsIn, IsOptional, IsString } from 'class-validator';
+import { PaginationQueryDto } from '../../../common/dtos';
+
+const ORDER_STATUSES = [
+  'pending',
+  'accepted',
+  'on_the_way',
+  'cancelled',
+  'waiting_for_admin_approval',
+  'approved',
+  'rejected',
+  'completed',
+] as const;
+
+export class OrderQueryDto extends PaginationQueryDto {
+  @IsOptional()
+  @IsIn(ORDER_STATUSES)
+  status?: (typeof ORDER_STATUSES)[number];
+}
 
 export class CreateOrderDto {
   @IsString()
@@ -6,18 +24,11 @@ export class CreateOrderDto {
 }
 
 export class UpdateOrderStatusDto {
-  @IsIn([
-    'pending',
-    'accepted',
-    'cancelled',
-    'waiting_for_admin_approval',
-    'approved',
-    'rejected',
-    'completed',
-  ])
+  @IsIn(ORDER_STATUSES)
   status:
     | 'pending'
     | 'accepted'
+    | 'on_the_way'
     | 'cancelled'
     | 'waiting_for_admin_approval'
     | 'approved'
@@ -42,4 +53,10 @@ export class ReviewRefundDto {
   @IsOptional()
   @IsString()
   admin_note?: string;
+}
+
+export class RefundQueryDto extends PaginationQueryDto {
+  @IsOptional()
+  @IsIn(['REQUESTED', 'APPROVED', 'REJECTED', 'COMPLETED'])
+  refund_status?: 'REQUESTED' | 'APPROVED' | 'REJECTED' | 'COMPLETED';
 }

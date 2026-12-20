@@ -14,6 +14,12 @@ export class PromotionController {
   }
 
   @Public()
+  @Get('packages')
+  packages() {
+    return this.promotions.plans();
+  }
+
+  @Public()
   @Get('active')
   active() {
     return this.promotions.promoted();

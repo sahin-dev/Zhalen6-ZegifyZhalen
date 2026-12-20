@@ -5,10 +5,10 @@ import {
   Logger,
   Inject,
 } from '@nestjs/common';
-import { PrismaPg } from '@prisma/adapter-pg';
 import { PrismaClient } from '../../generated/prisma/client';
 import { type ConfigType } from '@nestjs/config';
-import dbConfiguration, { dbConfig } from '../config/db.config';
+import dbConfiguration from '../config/db.config';
+import { withMongoNullDefaults } from './mongo-null-defaults';
 
 @Injectable()
 export class PrismaService
@@ -19,24 +19,44 @@ export class PrismaService
 
   constructor(
     @Inject(dbConfiguration.KEY)
-    private readonly dbProperty: ConfigType<typeof dbConfig>,
+    dbProperty: ConfigType<typeof dbConfiguration>,
   ) {
-    const prisma_adapter = new PrismaPg({
-      connectionString: dbProperty.connection_string,
+    super({
+      datasourceUrl: dbProperty.connection_string,
+      log: [
+        { emit: 'event', level: 'warn' },
+        { emit: 'event', level: 'error' },
+      ],
     });
-    super({ adapter: prisma_adapter });
+
+    // `$on` is unavailable on extended clients, so listeners go on the base.
+    const events = this as unknown as PrismaClient<'warn' | 'error'>;
+    events.$on('warn', (event) => this.logger.warn(event.message));
+    events.$on('error', (event) => this.logger.error(event.message));
+
+    // The extended client shares this instance's connection and keeps the
+    // PrismaService prototype (lifecycle hooks, logger) via Prisma's proxy.
+    return withMongoNullDefaults(this);
   }
 
   async onModuleInit() {
-    try {
-      await this.$connect();
-      this.logger.log('Database connected successfully');
-    } catch (error) {
-      this.logger.error(error);
-    }
+    // Fail fast: an API that cannot reach its database should not report ready.
+    await this.$connect();
+    await this.$runCommandRaw({ ping: 1 });
+    this.logger.log('Database connected successfully');
   }
 
   async onModuleDestroy() {
     await this.$disconnect();
+  }
+
+  /** Lightweight connectivity probe used by the health endpoint. */
+  async isHealthy(): Promise<boolean> {
+    try {
+      await this.$runCommandRaw({ ping: 1 });
+      return true;
+    } catch {
+      return false;
+    }
   }
 }

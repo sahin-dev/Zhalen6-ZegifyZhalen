@@ -1,0 +1,18 @@
+model ProductReview {
+  id                   String   @id @default(uuid()) @map("_id")
+  product_id           String
+  user_id              String
+  rating               Int
+  comment              String
+  image_urls           String[]
+  is_verified_purchase Boolean  @default(true)
+  product              Product  @relation(fields: [product_id], references: [id], onDelete: Cascade)
+  user                 User     @relation(fields: [user_id], references: [id], onDelete: Cascade)
+  createdAt            DateTime @default(now())
+  updatedAt            DateTime @updatedAt
+
+  @@unique([product_id, user_id])
+  @@index([product_id, rating, createdAt])
+  @@index([user_id, createdAt])
+  @@map("product_reviews")
+}

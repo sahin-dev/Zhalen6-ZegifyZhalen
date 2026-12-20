@@ -9,6 +9,7 @@ import { JwtService } from '@nestjs/jwt';
 import { ConfigService } from '@nestjs/config';
 import { Reflector } from '@nestjs/core';
 import type { AuthenticatedUser } from '../../../common/decorators/current-user.decorator';
+import { PrismaService } from '../../../prisma/prisma.service';
 
 /**
  * JWT Auth Guard for protecting routes
@@ -23,9 +24,13 @@ export class JwtAuthGuard implements CanActivate {
     private readonly jwtService: JwtService,
     private readonly configService: ConfigService,
     private readonly reflector: Reflector,
+    private readonly prisma: PrismaService,
   ) {}
 
-  canActivate(context: ExecutionContext): boolean {
+  async canActivate(context: ExecutionContext): Promise<boolean> {
+    // Sockets authenticate once at connection time (RealtimeGateway).
+    if (context.getType() !== 'http') return true;
+
     // Check if endpoint is marked as public
     const isPublic = this.reflector.getAllAndOverride<boolean>('isPublic', [
       context.getHandler(),
@@ -49,9 +54,24 @@ export class JwtAuthGuard implements CanActivate {
       const payload = this.jwtService.verify<AuthenticatedUser>(token, {
         secret: this.configService.get('jwt.secret'),
       });
-      request.user = payload;
+      const active = await this.prisma.user.findFirst({
+        where: {
+          id: payload.sub,
+          deletedAt: null,
+          is_blocked: false,
+          OR: [
+            { suspended_until: null },
+            { suspended_until: { lte: new Date() } },
+          ],
+        },
+        select: { id: true, role: true },
+      });
+      if (!active)
+        throw new UnauthorizedException('Account is suspended or unavailable');
+      request.user = { ...payload, role: active.role };
       return true;
-    } catch {
+    } catch (error) {
+      if (error instanceof UnauthorizedException) throw error;
       throw new UnauthorizedException('Invalid or expired token');
     }
   }

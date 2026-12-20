@@ -1,0 +1,37 @@
+{
+  "data": [
+    {
+      "rank": 1,
+      "product": {
+        "id": "30000000-0000-4000-8000-000000000001",
+        "title": "Wireless Noise-Cancelling Headphones",
+        "price": 129.99,
+        "image_urls": [
+          "https://images.unsplash.com/photo-1505740420928-5e560c06d30e?w=900"
+        ],
+        "is_published": true
+      },
+      "units_sold": 5,
+      "order_count": 3,
+      "order_value": 649.95,
+      "gross_revenue": 649.95
+    }
+  ],
+  "meta": {
+    "total": 1,
+    "total_products": 1,
+    "page": 1,
+    "limit": 5,
+    "totalPages": 1,
+    "hasNextPage": false,
+    "hasPreviousPage": false,
+    "sorted_by": "order_value_desc",
+    "included_order_statuses": [
+      "accepted",
+      "on_the_way",
+      "waiting_for_admin_approval",
+      "approved",
+      "completed"
+    ]
+  }
+}

@@ -3,9 +3,9 @@ import { JwtModule } from '@nestjs/jwt';
 import { ConfigModule } from '@nestjs/config';
 import { AuthService } from './auth.service';
 import { AuthController } from './auth.controller';
-import { PrismaModule } from 'src/prisma/prisma.module';
-import jwtConfig from 'src/config/jwt.config';
-import { SmtpProvider } from 'src/common/providers/smtp.provider';
+import { PrismaModule } from '../../prisma/prisma.module';
+import jwtConfig from '../../config/jwt.config';
+import { SmtpProvider } from '../../common/providers/smtp.provider';
 
 @Module({
   imports: [
@@ -15,6 +15,6 @@ import { SmtpProvider } from 'src/common/providers/smtp.provider';
   ],
   providers: [AuthService, SmtpProvider],
   controllers: [AuthController],
-  exports: [AuthService],
+  exports: [AuthService, JwtModule],
 })
 export class AuthModule {}

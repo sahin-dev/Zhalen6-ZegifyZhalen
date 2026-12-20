@@ -1,7 +1,7 @@
 import { Module } from '@nestjs/common';
 import { BrandController } from './brand.controller';
 import { BrandService } from './brand.service';
-import { PrismaModule } from 'src/prisma/prisma.module';
+import { PrismaModule } from '../../prisma/prisma.module';
 import { PaginationService } from '../../common/services/pagination.service';
 
 @Module({

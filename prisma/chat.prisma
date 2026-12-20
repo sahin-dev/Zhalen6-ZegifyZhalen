@@ -1,5 +1,5 @@
 model Conversation {
-  id            String    @id @default(uuid())
+  id            String    @id @default(uuid()) @map("_id")
   buyer_id      String
   seller_id     String
   buyer         User      @relation("BuyerConversations", fields: [buyer_id], references: [id], onDelete: Cascade)
@@ -16,7 +16,7 @@ model Conversation {
 }
 
 model Message {
-  id              String       @id @default(uuid())
+  id              String       @id @default(uuid()) @map("_id")
   conversation_id String
   sender_id       String
   text            String

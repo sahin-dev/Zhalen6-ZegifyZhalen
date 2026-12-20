@@ -1,8 +1,11 @@
-import { Controller, Headers, Param, Post, Req } from '@nestjs/common';
+import { SkipThrottle } from '@nestjs/throttler';
+import { Body, Controller, Headers, Param, Post, Req } from '@nestjs/common';
 import type { RawBodyRequest } from '@nestjs/common';
 import type { Request } from 'express';
 import { CurrentUser, Public, Roles } from '../../common/decorators';
 import { PaymentService } from './payment.service';
+import { ConfirmApplePromotionDto } from './dto/confirm-apple-promotion.dto';
+import { ConfirmGooglePromotionDto } from './dto/confirm-google-promotion.dto';
 
 @Controller('payments')
 export class PaymentController {
@@ -17,21 +20,44 @@ export class PaymentController {
     return this.payments.createOrderIntent(userId, orderId);
   }
 
-  @Post('promotions/:promotionId/intent')
+  @Post('promotions/:promotionId/apple/confirm')
   @Roles('SELLER')
-  promotionIntent(
-    @CurrentUser('sub') userId: string,
+  confirmApplePromotion(@CurrentUser('sub') userId: string,
     @Param('promotionId') promotionId: string,
-  ) {
-    return this.payments.createPromotionIntent(userId, promotionId);
+    @Body() dto: ConfirmApplePromotionDto) {
+    return this.payments.confirmApplePromotion(userId, promotionId, dto.transaction_id);
+  }
+
+  @Post('promotions/:promotionId/google/confirm')
+  @Roles('SELLER')
+  confirmGooglePromotion(@CurrentUser('sub') userId: string,
+    @Param('promotionId') promotionId: string,
+    @Body() dto: ConfirmGooglePromotionDto) {
+    return this.payments.confirmGooglePromotion(userId, promotionId, dto.purchase_token);
   }
 
   @Public()
+  @SkipThrottle()
   @Post('stripe/webhook')
   webhook(
     @Req() request: RawBodyRequest<Request>,
     @Headers('stripe-signature') signature?: string,
   ) {
-    return this.payments.handleWebhook(request.rawBody!, signature);
+    return this.payments.handleWebhook(request.rawBody, signature);
+  }
+
+  @Public()
+  @SkipThrottle()
+  @Post('apple/notifications')
+  appleNotification(@Body() body: { signedPayload?: string }) {
+    return this.payments.handleAppleNotification(body?.signedPayload);
+  }
+
+  @Public()
+  @SkipThrottle()
+  @Post('google/notifications')
+  googleNotification(@Headers('authorization') authorization: string,
+    @Body() body: { message?: { data?: string; messageId?: string } }) {
+    return this.payments.handleGoogleNotification(authorization, body);
   }
 }

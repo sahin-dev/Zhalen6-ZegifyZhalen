@@ -1,4 +1,5 @@
 import { Controller, Post, Body, HttpCode, HttpStatus } from '@nestjs/common';
+import { Throttle } from '@nestjs/throttler';
 import { AuthService } from './auth.service';
 import { Public } from '../../common/decorators';
 import {
@@ -7,10 +8,18 @@ import {
   ForgetPasswordDto,
   VerifyOtpDto,
   ResetPasswordDto,
-  AuthResponseDto,
+  AuthResultDto,
   RefreshTokenDto,
 } from './dtos';
 
+// Credential and OTP endpoints are brute-force targets: 10 requests per
+// minute per IP (override with AUTH_RATE_LIMIT_PER_MINUTE).
+@Throttle({
+  default: {
+    limit: Number(process.env.AUTH_RATE_LIMIT_PER_MINUTE) || 10,
+    ttl: 60_000,
+  },
+})
 @Controller('auth')
 export class AuthController {
   constructor(private readonly authService: AuthService) {}
@@ -22,7 +31,7 @@ export class AuthController {
   @Public()
   @Post('register')
   @HttpCode(HttpStatus.CREATED)
-  async register(@Body() signUpDto: SignUpDto): Promise<AuthResponseDto> {
+  async register(@Body() signUpDto: SignUpDto): Promise<AuthResultDto> {
     return this.authService.signUp(signUpDto);
   }
 
@@ -33,7 +42,7 @@ export class AuthController {
   @Public()
   @Post(['sign-in', 'signin'])
   @HttpCode(HttpStatus.OK)
-  async signIn(@Body() signInDto: SignInDto): Promise<AuthResponseDto> {
+  async signIn(@Body() signInDto: SignInDto): Promise<AuthResultDto> {
     return this.authService.signIn(signInDto);
   }
 
@@ -60,15 +69,26 @@ export class AuthController {
   }
 
   /**
+   * Verify email after registration or unverified login
+   * POST /auth/verify-email
+   */
+  @Public()
+  @Post('verify-email')
+  @HttpCode(HttpStatus.OK)
+  async verifyEmail(@Body() verifyOtpDto: VerifyOtpDto) {
+    return this.authService.verifyEmail(verifyOtpDto);
+  }
+
+  /**
    * Reset password after OTP verification
    * POST /auth/reset-password
-   * Body: { email, new_password, confirm_password }
+   * Body: { email, otp, new_password, confirm_password }
    */
   @Public()
   @Post('reset-password')
   @HttpCode(HttpStatus.OK)
-  async resetPassword(@Body() body: { email: string } & ResetPasswordDto) {
-    return this.authService.resetPassword(body.email, body);
+  async resetPassword(@Body() dto: ResetPasswordDto) {
+    return this.authService.resetPassword(dto);
   }
 
   @Public()
@@ -76,6 +96,13 @@ export class AuthController {
   @HttpCode(HttpStatus.OK)
   resendResetCode(@Body() dto: ForgetPasswordDto) {
     return this.authService.forgetPassword(dto);
+  }
+
+  @Public()
+  @Post('resend-verification-code')
+  @HttpCode(HttpStatus.OK)
+  resendVerificationCode(@Body() dto: ForgetPasswordDto) {
+    return this.authService.resendEmailVerificationCode(dto);
   }
 
   @Public()

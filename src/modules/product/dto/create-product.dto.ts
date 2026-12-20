@@ -1,5 +1,6 @@
 import {
   IsArray,
+  IsBoolean,
   IsInt,
   IsNumber,
   IsOptional,
@@ -28,8 +29,17 @@ export class CreateProductDto {
   stock: number;
 
   @IsOptional()
+  @IsBoolean()
+  is_featured?: boolean;
+
+  @IsOptional()
+  @IsBoolean()
+  is_exclusive?: boolean;
+
+  @IsOptional()
   @IsUrl({ require_protocol: true })
   verification_document_url?: string;
+
   @IsUUID()
   brand_id: string;
   @IsUUID()

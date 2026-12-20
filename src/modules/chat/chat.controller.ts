@@ -31,6 +31,12 @@ export class ChatController {
     return this.chat.list(userId);
   }
 
+  @Get('unread-count')
+  @Roles('BUYER', 'SELLER')
+  unreadCount(@CurrentUser('sub') userId: string) {
+    return this.chat.unreadCount(userId);
+  }
+
   @Get(':id/messages')
   @Roles('BUYER', 'SELLER')
   messages(
@@ -48,7 +54,7 @@ export class ChatController {
     @Param('id') id: string,
     @Body() dto: SendMessageDto,
   ) {
-    return this.chat.send(userId, id, dto.text);
+    return this.chat.send(userId, id, dto.text, dto.client_id);
   }
 
   @Patch(':id/read')

@@ -6,6 +6,7 @@ import {
   Matches,
   MinLength,
 } from 'class-validator';
+import { Transform } from 'class-transformer';
 
 export class UpdateProfileDto {
   @IsOptional()
@@ -17,11 +18,15 @@ export class UpdateProfileDto {
   @IsEmail()
   email?: string;
 
+  // Send `null` (or a blank string) to remove the phone number.
+  @Transform(({ value }: { value: unknown }) =>
+    typeof value === 'string' && value.trim() === '' ? null : value,
+  )
   @IsOptional()
   @Matches(/^\+?[1-9]\d{6,14}$/, {
     message: 'phone must be a valid international phone number',
   })
-  phone?: string;
+  phone?: string | null;
 
   @IsOptional()
   @IsString()
@@ -39,4 +44,9 @@ export class ChangePasswordDto {
   @IsString()
   @MinLength(8)
   new_password: string;
+}
+
+export class DeleteAccountDto {
+  @IsString()
+  password: string;
 }

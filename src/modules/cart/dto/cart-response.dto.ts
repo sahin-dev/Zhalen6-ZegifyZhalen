@@ -3,6 +3,7 @@ export class CartItemResponseDto {
   cart_id: string;
   product_id: string;
   quantity: number;
+  selected_size: string;
   createdAt: Date;
   updatedAt: Date;
 }

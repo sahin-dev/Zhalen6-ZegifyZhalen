@@ -1,0 +1,114 @@
+{
+  "data": [
+    {
+      "id": "50000000-0000-4000-8000-000000000002",
+      "user_id": "00000000-0000-4000-8000-000000000001",
+      "status": "pending",
+      "total": 158,
+      "delivery_fee": 10,
+      "delivery_address": "Dhanmondi, Dhaka 1209",
+      "user": {
+        "id": "00000000-0000-4000-8000-000000000001",
+        "full_name": "Demo Buyer",
+        "email": "buyer@zegify.local",
+        "phone": "+8801700000001",
+        "avatar_url": null,
+        "address": "Dhanmondi, Dhaka 1209"
+      },
+      "items": [
+        {
+          "id": "51000000-0000-4000-8000-000000000003",
+          "item_title": "Classic Everyday Sneakers",
+          "item_image_urls": ["https://images.unsplash.com/photo-1542291026-7eec264c27ff?w=900"],
+          "item_category_name": "Fashion & Apparel",
+          "item_available_sizes": "39, 40, 41, 42, 43",
+          "item_unit_price": 74,
+          "item_quantity": "2",
+          "seller_id": "00000000-0000-4000-8000-000000000002"
+        }
+      ],
+      "refund": null,
+      "payment": null,
+      "createdAt": "2026-09-30T00:00:00.000Z",
+      "updatedAt": "2026-09-30T00:00:00.000Z"
+    },
+    {
+      "id": "50000000-0000-4000-8000-000000000010",
+      "user_id": "00000000-0000-4000-8000-000000000001",
+      "status": "accepted",
+      "total": 99.5,
+      "delivery_fee": 10,
+      "items": [],
+      "refund": null,
+      "payment": null
+    },
+    {
+      "id": "50000000-0000-4000-8000-000000000011",
+      "user_id": "00000000-0000-4000-8000-000000000001",
+      "status": "on_the_way",
+      "total": 158,
+      "delivery_fee": 10,
+      "items": [],
+      "refund": null,
+      "payment": null
+    },
+    {
+      "id": "50000000-0000-4000-8000-000000000012",
+      "user_id": "00000000-0000-4000-8000-000000000001",
+      "status": "waiting_for_admin_approval",
+      "total": 158,
+      "delivery_fee": 10,
+      "items": [],
+      "refund": null,
+      "payment": null
+    },
+    {
+      "id": "50000000-0000-4000-8000-000000000013",
+      "user_id": "00000000-0000-4000-8000-000000000001",
+      "status": "approved",
+      "total": 667,
+      "delivery_fee": 10,
+      "items": [],
+      "refund": null,
+      "payment": null
+    },
+    {
+      "id": "50000000-0000-4000-8000-000000000014",
+      "user_id": "00000000-0000-4000-8000-000000000001",
+      "status": "rejected",
+      "total": 197,
+      "delivery_fee": 10,
+      "items": [],
+      "refund": null,
+      "payment": null
+    },
+    {
+      "id": "50000000-0000-4000-8000-000000000015",
+      "user_id": "00000000-0000-4000-8000-000000000001",
+      "status": "cancelled",
+      "total": 659.95,
+      "delivery_fee": 10,
+      "items": [],
+      "refund": null,
+      "payment": null
+    },
+    {
+      "id": "50000000-0000-4000-8000-000000000001",
+      "user_id": "00000000-0000-4000-8000-000000000001",
+      "status": "completed",
+      "total": 318.99,
+      "delivery_fee": 10,
+      "items": [],
+      "refund": null,
+      "payment": { "status": "SUCCEEDED", "amount": 318.99, "currency": "usd" }
+    }
+  ],
+  "meta": {
+    "total": 8,
+    "page": 1,
+    "limit": 100,
+    "totalPages": 1,
+    "hasNextPage": false,
+    "hasPreviousPage": false
+  }
+}

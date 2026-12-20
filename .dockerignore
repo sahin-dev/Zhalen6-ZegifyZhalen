@@ -1,0 +1,14 @@
+node_modules
+dist
+generated
+uploads
+coverage
+output
+docs
+.git
+.env
+.env.*
+!.env.example
+.betopia
+.flutter_auto_publish_stage
+*.log

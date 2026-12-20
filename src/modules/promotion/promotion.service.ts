@@ -43,7 +43,7 @@ export class PromotionService {
       dto.plan === 'PRO'
         ? (
             await this.prisma.product.findMany({
-              where: { seller_id: sellerId },
+              where: { seller_id: sellerId, is_published: true },
               select: { id: true },
             })
           ).map((p) => p.id)
@@ -56,12 +56,28 @@ export class PromotionService {
     if (!selectedIds.length)
       throw new BadRequestException('No products are available to promote');
     const ownedCount = await this.prisma.product.count({
-      where: { id: { in: selectedIds }, seller_id: sellerId },
+      where: {
+        id: { in: selectedIds },
+        seller_id: sellerId,
+        is_published: true,
+      },
     });
     if (ownedCount !== selectedIds.length)
       throw new BadRequestException(
-        'One or more products do not belong to this seller',
+        'One or more products are unavailable or do not belong to this seller',
       );
+
+    const alreadyPromoted = await this.prisma.promotionProduct.count({
+      where: {
+        product_id: { in: selectedIds },
+        promotion: { status: 'ACTIVE', endsAt: { gt: new Date() } },
+      },
+    });
+    if (alreadyPromoted) {
+      throw new BadRequestException(
+        'One or more products already have an active promotion',
+      );
+    }
 
     return this.prisma.promotionSubscription.create({
       data: {
@@ -75,7 +91,8 @@ export class PromotionService {
     });
   }
 
-  mine(sellerId: string) {
+  async mine(sellerId: string) {
+    await this.expireEndedPromotions();
     return this.prisma.promotionSubscription.findMany({
       where: { seller_id: sellerId },
       include: { products: { include: { product: true } }, payment: true },
@@ -86,8 +103,24 @@ export class PromotionService {
   async activate(id: string) {
     const promotion = await this.prisma.promotionSubscription.findUnique({
       where: { id },
+      include: { payment: true },
     });
     if (!promotion) throw new BadRequestException('Promotion not found');
+    if (
+      promotion.status === 'ACTIVE' &&
+      promotion.endsAt &&
+      promotion.endsAt > new Date()
+    ) {
+      return promotion;
+    }
+    if (promotion.status !== 'PENDING_PAYMENT') {
+      throw new BadRequestException('Only pending promotions can be activated');
+    }
+    if (promotion.payment?.status !== 'SUCCEEDED') {
+      throw new BadRequestException(
+        'Promotion can only be activated after successful payment',
+      );
+    }
     const startsAt = new Date();
     const endsAt = new Date(startsAt);
     endsAt.setMonth(endsAt.getMonth() + promotion.duration_months);
@@ -97,7 +130,8 @@ export class PromotionService {
     });
   }
 
-  promoted() {
+  async promoted() {
+    await this.expireEndedPromotions();
     return this.prisma.promotionSubscription.findMany({
       where: { status: 'ACTIVE', endsAt: { gt: new Date() } },
       include: {
@@ -107,6 +141,13 @@ export class PromotionService {
         },
       },
       orderBy: [{ plan: 'desc' }, { startsAt: 'desc' }],
+    });
+  }
+
+  private expireEndedPromotions() {
+    return this.prisma.promotionSubscription.updateMany({
+      where: { status: 'ACTIVE', endsAt: { lte: new Date() } },
+      data: { status: 'EXPIRED' },
     });
   }
 }

@@ -1,0 +1,27 @@
+{
+  "data": [
+    {
+      "id": "30000000-0000-4000-8000-000000000001",
+      "title": "Wireless Noise-Cancelling Headphones",
+      "description": "Comfortable over-ear headphones with active noise cancellation and long battery life.",
+      "image_urls": ["https://images.unsplash.com/photo-1505740420928-5e560c06d30e?w=900"],
+      "price": 129.99,
+      "sizes": "One size",
+      "is_published": true,
+      "stock": 35,
+      "brand_id": "20000000-0000-4000-8000-000000000001",
+      "category_id": "10000000-0000-4000-8000-000000000001",
+      "seller_id": "00000000-0000-4000-8000-000000000002",
+      "is_favorite": true,
+      "favorited_at": "2026-09-30T00:00:00.000Z"
+    }
+  ],
+  "meta": {
+    "total": 1,
+    "page": 1,
+    "limit": 10,
+    "totalPages": 1,
+    "hasNextPage": false,
+    "hasPreviousPage": false
+  }
+}

@@ -1,10 +1,16 @@
-import { Injectable, BadRequestException, NotFoundException } from '@nestjs/common';
+import {
+  Injectable,
+  BadRequestException,
+  NotFoundException,
+} from '@nestjs/common';
 import { PrismaService } from '../../prisma/prisma.service';
 import {
   CreateSitePolicyDto,
+  PolicyType,
   UpdateSitePolicyDto,
   SitePolicyResponseDto,
 } from './dto';
+import { defaultPrivacyPolicy, defaultTermsPolicy } from './default-policies';
 
 @Injectable()
 export class SitePolicyService {
@@ -68,21 +74,37 @@ export class SitePolicyService {
 
   async getPolicyByType(type: string): Promise<SitePolicyResponseDto> {
     try {
-      // Validate type is either Privacy or Terms
-      if (type !== 'Privacy' && type !== 'Terms') {
+      const normalizedInput = type.trim().toLowerCase();
+      const normalizedType =
+        normalizedInput === 'privacy' || normalizedInput === 'privacypolicy'
+          ? PolicyType.Privacy
+          : normalizedInput === 'terms' ||
+              normalizedInput === 'termsandconditions'
+            ? PolicyType.Terms
+            : null;
+
+      if (!normalizedType) {
         throw new BadRequestException(
           `Invalid policy type. Must be either "Privacy" or "Terms"`,
         );
       }
 
       const policy = await this.prisma.sitePolicy.findFirst({
-        where: { type: type as any },
+        where: { type: normalizedType },
       });
 
-      if (!policy) {
-        throw new NotFoundException(
-          `Site policy with type "${type}" not found`,
-        );
+      if (!policy || this.isPlaceholderPolicy(policy.content)) {
+        const now = new Date();
+        return {
+          id: policy?.id ?? `default-${normalizedType.toLowerCase()}`,
+          type: normalizedType,
+          content:
+            normalizedType === 'Privacy'
+              ? defaultPrivacyPolicy()
+              : defaultTermsPolicy(),
+          createdAt: policy?.createdAt ?? now,
+          updatedAt: now,
+        };
       }
 
       return this.mapToDto(policy);
@@ -179,5 +201,16 @@ export class SitePolicyService {
       return (error as { message: string }).message;
     }
     return 'An unexpected error occurred';
+  }
+
+  private isPlaceholderPolicy(content: string) {
+    const normalized = content.toLowerCase();
+    return [
+      'has not been published yet',
+      'development policy',
+      'development terms',
+      'this is your privacy policy content',
+      'lorem ipsum',
+    ].some((placeholder) => normalized.includes(placeholder));
   }
 }

@@ -6,7 +6,11 @@ import {
   ResetPasswordDto,
   VerifyOtpDto,
 } from '../auth/dtos';
-import { ChangePasswordDto, UpdateProfileDto } from './dto/update-profile.dto';
+import {
+  ChangePasswordDto,
+  DeleteAccountDto,
+  UpdateProfileDto,
+} from './dto/update-profile.dto';
 import { UserService } from './user.service';
 
 @Controller('users')
@@ -59,13 +63,19 @@ export class UserController {
 
   @Public()
   @Post('reset-password')
-  resetPassword(@Body() body: { email: string } & ResetPasswordDto) {
-    return this.authService.resetPassword(body.email, body);
+  resetPassword(@Body() dto: ResetPasswordDto) {
+    return this.authService.resetPassword(dto);
   }
 
   @Delete('me')
-  deleteAccount(@CurrentUser('sub') userId: string) {
-    return this.userService.deleteAccount(userId);
+  deleteAccount(
+    @CurrentUser('sub') userId: string,
+    @Body() dto: DeleteAccountDto,
+  ) {
+    return this.userService.deleteAccount(userId, {
+      password: dto?.password,
+      requirePassword: true,
+    });
   }
 }
 

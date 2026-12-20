@@ -1,14 +1,17 @@
 model User {
-  id              String    @id @default(uuid())
-  full_name       String
-  avatar_url      String?
-  email           String    @unique
-  phone           String    @unique
-  address         String?
-  hashed_password String
-  is_blocked      Boolean   @default(false)
-  email_verified  Boolean   @default(false)
-  deletedAt       DateTime?
+  id                String    @id @default(uuid()) @map("_id")
+  full_name         String
+  avatar_url        String?
+  email             String    @unique
+  phone             String?   @unique
+  address           String?
+  hashed_password   String
+  is_blocked        Boolean   @default(false)
+  suspended_until   DateTime?
+  stripe_account_id String?   @unique
+  email_verified    Boolean   @default(false)
+  deletedAt         DateTime?
+  terms_accepted_at DateTime?
 
   products                Product[]
   orders                  Order[]
@@ -25,18 +28,51 @@ model User {
   payments                Payment[]
   refund_requests         RefundRequest[]
   verification_codes      VerificationCode[]
+  favorites               Favorite[]
+  product_reviews         ProductReview[]
+  blocks_created          UserBlock[]             @relation("Blocker")
+  blocks_received         UserBlock[]             @relation("Blocked")
+  moderation_reports      ModerationReport[]      @relation("ReportAuthor")
+  fcm_tokens              UserFcmToken[]
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
   role UserRole @default(BUYER)
 
-  @@index([id, email])
   @@map("users")
 }
 
+model UserFcmToken {
+  id         String   @id @default(uuid()) @map("_id")
+  user_id    String
+  token      String   @unique
+  platform   String?
+  device_id  String?
+  lastUsedAt DateTime @default(now())
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+  user       User     @relation(fields: [user_id], references: [id], onDelete: Cascade)
+
+  @@index([user_id])
+  @@index([user_id, device_id])
+  @@map("user_fcm_tokens")
+}
+
+model AccountDeletionRequest {
+  id          String                       @id @default(uuid()) @map("_id")
+  email       String
+  status      AccountDeletionRequestStatus @default(PENDING)
+  requestedAt DateTime                     @default(now())
+  completedAt DateTime?
+  verifiedAt  DateTime?
+
+  @@index([email, status])
+  @@map("account_deletion_requests")
+}
+
 model SellerDocument {
-  id               String                     @id @default(uuid())
+  id               String                     @id @default(uuid()) @map("_id")
   type             SellerDocumentType
   file_url         String
   status           DocumentVerificationStatus @default(PENDING)
@@ -51,7 +87,7 @@ model SellerDocument {
 }
 
 model BusinessProfile {
-  id                  String                     @id @default(uuid())
+  id                  String                     @id @default(uuid()) @map("_id")
   seller_id           String                     @unique
   business_name       String
   category            String
@@ -75,12 +111,13 @@ model BusinessProfile {
 }
 
 model VerificationCode {
-  id         String              @id @default(uuid())
+  id         String              @id @default(uuid()) @map("_id")
   user_id    String
   purpose    VerificationPurpose
   code_hash  String
   expiresAt  DateTime
   verifiedAt DateTime?
+  attempts   Int                 @default(0)
   createdAt  DateTime            @default(now())
   user       User                @relation(fields: [user_id], references: [id], onDelete: Cascade)
 

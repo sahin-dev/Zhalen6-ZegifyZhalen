@@ -9,11 +9,12 @@ import {
   Query,
 } from '@nestjs/common';
 import { ProductService } from './product.service';
-import { PaginationQueryDto, PaginatedResponseDto } from '../../common/dtos';
+import { PaginatedResponseDto } from '../../common/dtos';
 import { CurrentUser, Public, Roles } from '../../common/decorators';
 import { CreateProductDto } from './dto/create-product.dto';
 import { UpdateProductDto } from './dto/update-product.dto';
 import { ProductResponseDto } from './dto/product-response.dto';
+import { ProductQueryDto } from './dto/product-query.dto';
 
 @Controller('products')
 export class ProductController {
@@ -32,46 +33,67 @@ export class ProductController {
   @Roles('SELLER')
   getMine(
     @CurrentUser('sub') sellerId: string,
-    @Query() paginationQuery: PaginationQueryDto,
+    @Query() query: ProductQueryDto,
   ) {
-    return this.productService.getProductsBySeller(sellerId, paginationQuery);
+    return this.productService.getProductsBySeller(sellerId, query, true);
+  }
+
+  @Get('admin')
+  @Roles('ADMIN', 'SUPER_ADMIN')
+  getAllProductsForAdmin(@Query() query: ProductQueryDto) {
+    return this.productService.getAllProductsForAdmin(query);
+  }
+
+  @Get('mine/:id')
+  @Roles('SELLER')
+  getMineById(@CurrentUser('sub') sellerId: string, @Param('id') id: string) {
+    return this.productService.getSellerProductById(id, sellerId);
   }
 
   @Public()
   @Get()
   async getAllProducts(
-    @Query() paginationQuery: PaginationQueryDto,
+    @Query() query: ProductQueryDto,
   ): Promise<PaginatedResponseDto<ProductResponseDto>> {
-    return this.productService.getAllProducts(paginationQuery);
+    return this.productService.getAllProducts(query);
   }
 
   @Public()
   @Get('verified')
   async getVerifiedProducts(
-    @Query() paginationQuery: PaginationQueryDto,
+    @Query() query: ProductQueryDto,
   ): Promise<PaginatedResponseDto<ProductResponseDto>> {
-    return this.productService.getVerifiedProducts(paginationQuery);
+    return this.productService.getAllProducts(query);
   }
 
   @Public()
   @Get('seller/:seller_id')
   async getProductsBySeller(
     @Param('seller_id') seller_id: string,
-    @Query() paginationQuery: PaginationQueryDto,
+    @Query() query: ProductQueryDto,
   ): Promise<PaginatedResponseDto<ProductResponseDto>> {
-    return this.productService.getProductsBySeller(seller_id, paginationQuery);
+    return this.productService.getProductsBySeller(seller_id, query);
   }
 
   @Public()
   @Get('category/:category_id')
   async getProductsByCategory(
     @Param('category_id') category_id: string,
-    @Query() paginationQuery: PaginationQueryDto,
+    @Query() query: ProductQueryDto,
   ): Promise<PaginatedResponseDto<ProductResponseDto>> {
-    return this.productService.getProductsByCategory(
-      category_id,
-      paginationQuery,
-    );
+    return this.productService.getProductsByCategory(category_id, query);
+  }
+
+  @Public()
+  @Get('exclusive')
+  getExclusiveProducts(@Query() query: ProductQueryDto) {
+    return this.productService.getExclusiveProducts(query);
+  }
+
+  @Public()
+  @Get('featured')
+  getFeaturedProducts(@Query() query: ProductQueryDto) {
+    return this.productService.getFeaturedProducts(query);
   }
 
   @Public()
@@ -94,18 +116,6 @@ export class ProductController {
       userId,
       role,
     );
-  }
-
-  @Post(':id/approve')
-  @Roles('CHECKER', 'ADMIN', 'SUPER_ADMIN')
-  async approveProduct(@Param('id') id: string): Promise<ProductResponseDto> {
-    return this.productService.approveProduct(id);
-  }
-
-  @Post(':id/reject')
-  @Roles('CHECKER', 'ADMIN', 'SUPER_ADMIN')
-  async rejectProduct(@Param('id') id: string): Promise<ProductResponseDto> {
-    return this.productService.rejectProduct(id);
   }
 
   @Delete(':id')

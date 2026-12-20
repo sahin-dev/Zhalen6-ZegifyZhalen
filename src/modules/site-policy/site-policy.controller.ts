@@ -77,7 +77,6 @@ export class SitePolicyCompatibilityController {
   @Public()
   @Get(':type')
   getPolicy(@Param('type') type: string) {
-    const normalized = type === 'PrivacyPolicy' ? 'Privacy' : type;
-    return this.sitePolicyService.getPolicyByType(normalized);
+    return this.sitePolicyService.getPolicyByType(type);
   }
 }

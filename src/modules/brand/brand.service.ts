@@ -1,6 +1,8 @@
 import {
   ForbiddenException,
+  HttpException,
   Injectable,
+  InternalServerErrorException,
   Logger,
   NotFoundException,
 } from '@nestjs/common';
@@ -35,9 +37,7 @@ export class BrandService {
       });
       return this.mapBrandToDto(brand);
     } catch (error) {
-      this.logger.error(error);
-      const message = error instanceof Error ? error.message : String(error);
-      throw new Error(`Failed to create brand: ${message}`);
+      this.handleFailure(error, 'create brand');
     }
   }
 
@@ -88,9 +88,7 @@ export class BrandService {
 
       return new PaginatedResponseDto(brandDtos, meta);
     } catch (error) {
-      this.logger.error(error);
-      const message = error instanceof Error ? error.message : String(error);
-      throw new Error(`Failed to get all brands: ${message}`);
+      this.handleFailure(error, 'get all brands');
     }
   }
 
@@ -106,7 +104,7 @@ export class BrandService {
       });
 
       if (!brand) {
-        throw new Error(`Brand with id ${id} not found`);
+        throw new NotFoundException('Brand not found');
       }
 
       return {
@@ -116,9 +114,7 @@ export class BrandService {
         productCount: brand._count.products,
       };
     } catch (error) {
-      this.logger.error(error);
-      const message = error instanceof Error ? error.message : String(error);
-      throw new Error(`Failed to get brand: ${message}`);
+      this.handleFailure(error, 'get brand');
     }
   }
 
@@ -139,9 +135,7 @@ export class BrandService {
       });
       return this.mapBrandToDto(brand);
     } catch (error) {
-      this.logger.error(error);
-      const message = error instanceof Error ? error.message : String(error);
-      throw new Error(`Failed to update brand: ${message}`);
+      this.handleFailure(error, 'update brand');
     }
   }
 
@@ -157,9 +151,7 @@ export class BrandService {
       });
       return { message: `Brand with id ${id} deleted successfully` };
     } catch (error) {
-      this.logger.error(error);
-      const message = error instanceof Error ? error.message : String(error);
-      throw new Error(`Failed to delete brand: ${message}`);
+      this.handleFailure(error, 'delete brand');
     }
   }
 
@@ -178,5 +170,11 @@ export class BrandService {
     if (role === 'SELLER' && brand.seller_id !== userId) {
       throw new ForbiddenException('You can only manage your own brands');
     }
+  }
+
+  private handleFailure(error: unknown, action: string): never {
+    if (error instanceof HttpException) throw error;
+    this.logger.error(`Failed to ${action}`, error);
+    throw new InternalServerErrorException(`Failed to ${action}`);
   }
 }

@@ -41,4 +41,19 @@ describe('PromotionService', () => {
       }),
     ).rejects.toBeInstanceOf(BadRequestException);
   });
+
+  it('rejects products that already have an active promotion', async () => {
+    const prisma = {
+      product: { count: jest.fn().mockResolvedValue(1) },
+      promotionProduct: { count: jest.fn().mockResolvedValue(1) },
+    };
+    const promotionService = new PromotionService(prisma as never);
+
+    await expect(
+      promotionService.create('seller-id', {
+        plan: 'STARTER',
+        product_ids: ['f10d7b03-5646-4f5b-aaef-32f093f41c99'],
+      }),
+    ).rejects.toThrow('already have an active promotion');
+  });
 });

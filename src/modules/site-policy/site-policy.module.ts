@@ -10,5 +10,6 @@ import { PrismaModule } from '../../prisma/prisma.module';
   imports: [PrismaModule],
   providers: [SitePolicyService],
   controllers: [SitePolicyController, SitePolicyCompatibilityController],
+  exports: [SitePolicyService],
 })
 export class SitePolicyModule {}

@@ -1,7 +1,14 @@
 // This is your Prisma schema file,
 // learn more about it in the docs: https://pris.ly/d/prisma-schema
 
-// Get a free hosted Postgres database in seconds: `npx create-db`
+// MongoDB notes:
+// - Every model maps its primary key to Mongo's `_id`. IDs stay string UUIDs so
+//   existing clients, DTO validators and seeded fixture IDs keep working.
+// - MongoDB has no migrations; sync collections and indexes with
+//   `pnpm db:push`, which also rebuilds the unique indexes on optional fields
+//   as partial indexes (see prisma/mongo-indexes.ts). A plain Mongo unique
+//   index treats every missing value as the same key.
+// - Multi-document transactions require a replica set (MongoDB Atlas is one).
 
 generator client {
   provider     = "prisma-client"
@@ -10,17 +17,18 @@ generator client {
 }
 
 datasource db {
-  provider = "postgresql"
+  provider = "mongodb"
+  url      = env("DATABASE_URL")
 }
 
 model SitePolicy {
-  id        String    @id @default(uuid())
+  id        String    @id @default(uuid()) @map("_id")
   type      PoliyType
   content   String
   createdAt DateTime  @default(now())
   updatedAt DateTime  @updatedAt
 
-  @@index([id, type])
+  @@index([type])
   @@map("site_policies")
 }
 
@@ -100,6 +108,7 @@ enum PaymentStatus {
   PENDING
   SUCCEEDED
   FAILED
+  REFUND_PENDING
   REFUNDED
 }
 
@@ -115,4 +124,24 @@ enum SupportTicketStatus {
   IN_PROGRESS
   RESOLVED
   CLOSED
+}
+
+enum ModerationTargetType {
+  USER
+  MESSAGE
+  REVIEW
+  PRODUCT
+}
+
+enum ModerationReportStatus {
+  OPEN
+  REVIEWING
+  ACTIONED
+  DISMISSED
+}
+
+enum AccountDeletionRequestStatus {
+  PENDING
+  COMPLETED
+  REJECTED
 }

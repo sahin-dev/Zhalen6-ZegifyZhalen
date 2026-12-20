@@ -1,16 +1,20 @@
 model Notification {
-  id        String                @id @default(uuid())
-  title     String
-  text      String
-  user_id   String
-  channels  NotificationChannel[]
-  level     NotificationLevel
-  type      NotificationType
-  readAt    DateTime?
-  user      User                  @relation(references: [id], fields: [user_id], onDelete: Restrict)
-  createdAt DateTime              @default(now())
-  updatedAt DateTime              @updatedAt
+  id           String                @id @default(uuid()) @map("_id")
+  title        String
+  text         String
+  user_id      String
+  channels     NotificationChannel[]
+  level        NotificationLevel
+  type         NotificationType
+  readAt       DateTime?
+  /// Entity the notification is about (conversation, order or support ticket id).
+  reference_id String?
+  user         User                  @relation(references: [id], fields: [user_id], onDelete: Restrict)
+  createdAt    DateTime              @default(now())
+  updatedAt    DateTime              @updatedAt
 
-  @@index([id, user_id])
+  @@index([user_id, createdAt])
+  @@index([user_id, readAt])
+  @@index([user_id, reference_id])
   @@map("notifications")
 }

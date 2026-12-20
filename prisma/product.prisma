@@ -1,13 +1,17 @@
 model Product {
-  id                        String   @id @default(uuid())
+  id                        String   @id @default(uuid()) @map("_id")
   title                     String
   description               String
   image_urls                String[]
   price                     Float
   sizes                     String
-  verified                  Boolean  @default(false)
+  is_published              Boolean  @default(true)
+  is_featured               Boolean  @default(false)
+  is_exclusive              Boolean  @default(false)
   verification_document_url String?
   stock                     Int      @default(0)
+  average_rating            Float    @default(0)
+  review_count              Int      @default(0)
   brand_id                  String
   category_id               String
   seller_id                 String
@@ -18,29 +22,50 @@ model Product {
   cartItems          CartItem[]
   orderItems         OrderItem[]
   promotion_products PromotionProduct[]
+  favorites          Favorite[]
+  reviews            ProductReview[]
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
-  @@index([id, seller_id, category_id, brand_id])
+  @@index([seller_id])
+  @@index([category_id])
+  @@index([brand_id])
+  @@index([is_published, createdAt])
+  @@index([is_published, is_featured])
+  @@index([is_published, is_exclusive])
   @@map("products")
 }
 
+model Favorite {
+  id         String   @id @default(uuid()) @map("_id")
+  user_id    String
+  product_id String
+  user       User     @relation(fields: [user_id], references: [id], onDelete: Cascade)
+  product    Product  @relation(fields: [product_id], references: [id], onDelete: Cascade)
+  createdAt  DateTime @default(now())
+
+  @@unique([user_id, product_id])
+  @@index([user_id, createdAt])
+  @@index([product_id])
+  @@map("favorites")
+}
+
 model ProductCategory {
-  id       String    @id @default(uuid())
-  title    String
+  id       String    @id @default(uuid()) @map("_id")
+  title    String    @unique
   icon     String?
+  logo_url String?
   products Product[]
 
-  createdAt DateTime @default(now()) @map("craetedAt")
+  createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
-  @@index([id])
   @@map("product_categories")
 }
 
 model Brand {
-  id        String    @id @default(uuid())
+  id        String    @id @default(uuid()) @map("_id")
   title     String
   image_url String?
   products  Product[]
@@ -49,6 +74,6 @@ model Brand {
   createdAt DateTime  @default(now())
   updatedAt DateTime  @updatedAt
 
-  @@index([id, seller_id])
+  @@index([seller_id])
   @@map("brands")
 }
