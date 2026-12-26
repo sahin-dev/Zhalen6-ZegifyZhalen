@@ -1,0 +1,96 @@
+// Stripe platform configuration managed from the admin dashboard.
+//
+// Exactly one config is ACTIVE: new payments and seller onboarding use it.
+// A config that was replaced becomes RETIRED and is kept, because payments,
+// refunds, seller transfers and connected accounts created under it can only
+// be reached with that platform's own secret key.
+//
+// The config with id "env" mirrors STRIPE_SECRET_KEY / STRIPE_WEBHOOK_SECRET
+// from the environment (source ENV); records without a stripe_config_id
+// belong to it.
+
+enum StripeConfigStatus {
+  INACTIVE
+  ACTIVE
+  RETIRED
+}
+
+enum StripeConfigSource {
+  ENV
+  DATABASE
+}
+
+model StripeConfig {
+  id                       String             @id @default(uuid()) @map("_id")
+  label                    String
+  source                   StripeConfigSource @default(DATABASE)
+  status                   StripeConfigStatus @default(INACTIVE)
+  livemode                 Boolean            @default(false)
+  /// Stripe account id of the platform the secret key belongs to (acct_...).
+  platform_account_id      String?
+  platform_name            String?
+  /// AES-256-GCM, see stripe-crypto.ts. Empty for source ENV.
+  secret_key_encrypted     String?
+  secret_key_hint          String?
+  webhook_secret_encrypted String?
+  publishable_key          String?
+  currency                 String             @default("usd")
+  activatedAt              DateTime?
+  retiredAt                DateTime?
+  created_by               String?
+  updated_by               String?
+  createdAt                DateTime           @default(now())
+  updatedAt                DateTime           @updatedAt
+
+  @@index([status])
+  @@map("stripe_configs")
+}
+
+enum StripeAccountRemovalStatus {
+  QUEUED
+  PROCESSING
+  COMPLETED
+  PAYOUT_FAILED
+}
+
+type StripeRemovalPayout {
+  currency     String
+  amount_minor Int
+  payout_id    String?
+  status       String
+  error        String?
+}
+
+type StripeRemovalBalance {
+  currency     String
+  amount_minor Int
+}
+
+/// A seller's connected account that was disconnected from the platform. The
+/// record also keeps the account reachable for transfers of orders that were
+/// paid under its platform before the account was removed.
+model StripeAccountRemoval {
+  id                String                     @id @default(uuid()) @map("_id")
+  seller_id         String
+  stripe_account_id String                     @unique
+  stripe_config_id  String
+  batch_id          String?
+  reason            String
+  status            StripeAccountRemovalStatus @default(QUEUED)
+  payouts           StripeRemovalPayout[]
+  /// Funds that were not yet available; Stripe pays them out automatically.
+  pending_balance   StripeRemovalBalance[]
+  attempts          Int                        @default(0)
+  last_error        String?
+  requested_by      String?
+  locked_at         DateTime?
+  unlinkedAt        DateTime?
+  completedAt       DateTime?
+  createdAt         DateTime                   @default(now())
+  updatedAt         DateTime                   @updatedAt
+
+  @@index([status, updatedAt])
+  @@index([seller_id, stripe_config_id])
+  @@index([batch_id])
+  @@map("stripe_account_removals")
+}

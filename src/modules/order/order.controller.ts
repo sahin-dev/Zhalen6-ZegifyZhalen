@@ -9,6 +9,8 @@ import {
 } from '@nestjs/common';
 import { CurrentUser, Roles } from '../../common/decorators';
 import {
+  BuyNowDto,
+  BuyNowQuoteQueryDto,
   CreateOrderDto,
   CreateRefundDto,
   OrderQueryDto,
@@ -37,6 +39,19 @@ export class OrderController {
     return this.orderService.checkout(userId, dto);
   }
 
+  // Static Buy Now routes stay above every `:id` route.
+  @Post('buy-now')
+  @Roles('BUYER')
+  buyNow(@CurrentUser('sub') userId: string, @Body() dto: BuyNowDto) {
+    return this.orderService.buyNow(userId, dto);
+  }
+
+  @Get('buy-now/quote')
+  @Roles('BUYER')
+  buyNowQuote(@Query() query: BuyNowQuoteQueryDto) {
+    return this.orderService.buyNowQuote(query);
+  }
+
   @Get('mine')
   @Roles('BUYER', 'SELLER')
   listMine(
@@ -49,8 +64,11 @@ export class OrderController {
 
   @Get('quote')
   @Roles('BUYER')
-  quote(@CurrentUser('sub') userId: string) {
-    return this.orderService.quote(userId);
+  quote(
+    @CurrentUser('sub') userId: string,
+    @Query('cart_item_ids') cartItemIds?: string | string[],
+  ) {
+    return this.orderService.quote(userId, cartItemIds);
   }
 
   @Get('stats')

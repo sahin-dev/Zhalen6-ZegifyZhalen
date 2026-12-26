@@ -7,8 +7,9 @@ import {
 } from '@nestjs/common';
 import { FirebaseMessagingProvider } from '../../common/providers/firebase-messaging.provider';
 import { PrismaService } from '../../prisma/prisma.service';
-import Stripe from 'stripe';
 import { createHmac, timingSafeEqual } from 'crypto';
+import { StripeAccountRemovalService } from '../stripe-config/stripe-account-removal.service';
+import { StripeClientService } from '../stripe-config/stripe-client.service';
 import {
   ReviewSellerDto,
   UpsertBusinessProfileDto,
@@ -17,11 +18,10 @@ import {
 @Injectable()
 export class SellerService {
   private static readonly ONBOARDING_STATE_TTL_MS = 30 * 60 * 1000;
-  private readonly stripe = process.env.STRIPE_SECRET_KEY
-    ? new Stripe(process.env.STRIPE_SECRET_KEY)
-    : undefined;
   constructor(
     private readonly prisma: PrismaService,
+    private readonly stripeClients: StripeClientService,
+    private readonly stripeRemovals: StripeAccountRemovalService,
     @Optional()
     private readonly firebaseMessaging?: FirebaseMessagingProvider,
   ) {}
@@ -43,15 +43,34 @@ export class SellerService {
   async stripeStatus(sellerId: string) {
     const seller = await this.prisma.user.findUnique({
       where: { id: sellerId },
-      select: { stripe_account_id: true },
+      select: { stripe_account_id: true, stripe_config_id: true },
     });
-    if (!seller?.stripe_account_id)
-      return { connected: false, account_id: null };
-    if (!this.stripe) throw new BadRequestException('Stripe is not configured');
-    const account = await this.stripe.accounts.retrieve(
-      seller.stripe_account_id,
-    );
+    if (!seller?.stripe_account_id) {
+      const removed = await this.prisma.stripeAccountRemoval.count({
+        where: { seller_id: sellerId },
+      });
+      return {
+        connected: false,
+        account_id: null,
+        requires_reconnect: removed > 0,
+      };
+    }
+    const { config, stripe } = await this.stripeClients.getActive();
+    if (this.stripeClients.resolveId(seller.stripe_config_id) !== config.id) {
+      // Created under a previous platform: unusable until the seller onboards
+      // again, which also pays out and disconnects the old account.
+      return {
+        connected: false,
+        account_id: seller.stripe_account_id,
+        requires_reconnect: true,
+        details_submitted: false,
+        charges_enabled: false,
+        payouts_enabled: false,
+      };
+    }
+    const account = await stripe.accounts.retrieve(seller.stripe_account_id);
     return {
+      requires_reconnect: false,
       connected: Boolean(
         account.details_submitted &&
         account.charges_enabled &&
@@ -65,16 +84,33 @@ export class SellerService {
   }
 
   async stripeOnboarding(sellerId: string) {
-    if (!this.stripe) throw new BadRequestException('Stripe is not configured');
+    const { config, stripe } = await this.stripeClients.getActive();
     const origin = this.stripeCallbackOrigin();
-    const seller = await this.prisma.user.findUnique({
+    let seller = await this.prisma.user.findUnique({
       where: { id: sellerId },
-      select: { email: true, stripe_account_id: true },
+      select: { email: true, stripe_account_id: true, stripe_config_id: true },
     });
     if (!seller) throw new NotFoundException('Seller not found');
+    if (
+      seller.stripe_account_id &&
+      this.stripeClients.resolveId(seller.stripe_config_id) !== config.id
+    ) {
+      // Move the old platform's balance to the seller's bank and disconnect
+      // that account before creating one on the active platform.
+      await this.stripeRemovals.removeSeller(sellerId, {
+        reason: 'Seller reconnected after the Stripe platform changed',
+        requestedBy: sellerId,
+      });
+      seller = { ...seller, stripe_account_id: null, stripe_config_id: null };
+    }
     let accountId = seller.stripe_account_id;
     if (!accountId) {
-      const account = await this.stripe.accounts.create(
+      // A seller whose account was removed gets a fresh account, not the
+      // removed one that Stripe would replay for the same idempotency key.
+      const removed = await this.prisma.stripeAccountRemoval.count({
+        where: { seller_id: sellerId, stripe_config_id: config.id },
+      });
+      const account = await stripe.accounts.create(
         {
           type: 'express',
           email: seller.email,
@@ -84,16 +120,18 @@ export class SellerService {
           },
           metadata: { seller_id: sellerId },
         },
-        { idempotencyKey: `seller-connect-${sellerId}` },
+        {
+          idempotencyKey: `seller-connect-${sellerId}-${config.id}-${removed}`,
+        },
       );
       accountId = account.id;
       await this.prisma.user.update({
         where: { id: sellerId },
-        data: { stripe_account_id: accountId },
+        data: { stripe_account_id: accountId, stripe_config_id: config.id },
       });
     }
     const state = this.signOnboardingState(sellerId, accountId);
-    const link = await this.stripe.accountLinks.create({
+    const link = await stripe.accountLinks.create({
       account: accountId,
       type: 'account_onboarding',
       refresh_url: `${origin}/api/v1/sellers/stripe/refresh?state=${encodeURIComponent(state)}`,
@@ -103,19 +141,22 @@ export class SellerService {
   }
 
   async refreshStripeOnboarding(state: string) {
-    if (!this.stripe) throw new BadRequestException('Stripe is not configured');
+    const { config, stripe } = await this.stripeClients.getActive();
     const { sellerId, accountId } = this.verifyOnboardingState(state);
     const seller = await this.prisma.user.findFirst({
       where: { id: sellerId, role: 'SELLER', deletedAt: null },
-      select: { stripe_account_id: true },
+      select: { stripe_account_id: true, stripe_config_id: true },
     });
-    if (seller?.stripe_account_id !== accountId) {
+    if (
+      seller?.stripe_account_id !== accountId ||
+      this.stripeClients.resolveId(seller.stripe_config_id) !== config.id
+    ) {
       throw new BadRequestException(
         'Stripe onboarding link is no longer valid',
       );
     }
     const origin = this.stripeCallbackOrigin();
-    const link = await this.stripe.accountLinks.create({
+    const link = await stripe.accountLinks.create({
       account: accountId,
       type: 'account_onboarding',
       refresh_url: `${origin}/api/v1/sellers/stripe/refresh?state=${encodeURIComponent(state)}`,

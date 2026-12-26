@@ -1,4 +1,5 @@
 import {
+  ConflictException,
   ForbiddenException,
   HttpException,
   Injectable,
@@ -146,6 +147,16 @@ export class BrandService {
   ): Promise<{ message: string }> {
     try {
       await this.assertCanManage(id, userId, role);
+      // Product -> Brand is onDelete: Restrict and brand_id is required, so a
+      // brand still on products cannot go. Say so instead of failing with 500.
+      const productCount = await this.prisma.product.count({
+        where: { brand_id: id },
+      });
+      if (productCount > 0) {
+        throw new ConflictException(
+          `This brand is used by ${productCount} product${productCount === 1 ? '' : 's'}. Move ${productCount === 1 ? 'it' : 'them'} to another brand or delete ${productCount === 1 ? 'it' : 'them'} first.`,
+        );
+      }
       await this.prisma.brand.delete({
         where: { id },
       });

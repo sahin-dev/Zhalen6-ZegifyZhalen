@@ -74,9 +74,18 @@ export class AuthService {
     });
 
     if (existingUser) {
-      throw new ConflictException(
-        'User with this email or phone already exists',
-      );
+      // Say which field is taken: a phone number already on another account
+      // must not read as "this email is registered".
+      const field = existingUser.email === email ? 'email' : 'phone';
+      throw new ConflictException({
+        statusCode: 409,
+        error: 'Conflict',
+        field,
+        message:
+          field === 'email'
+            ? 'This email is already registered'
+            : 'This phone number is already linked to another account',
+      });
     }
 
     // Hash password

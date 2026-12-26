@@ -40,6 +40,12 @@ export class PromotionController {
     return this.promotions.mine(sellerId);
   }
 
+  @Post(':id/cancel')
+  @Roles('SELLER')
+  cancel(@CurrentUser('sub') sellerId: string, @Param('id') id: string) {
+    return this.promotions.cancel(sellerId, id);
+  }
+
   @Patch(':id/activate')
   @Roles('ADMIN', 'SUPER_ADMIN')
   activate(@Param('id') id: string) {

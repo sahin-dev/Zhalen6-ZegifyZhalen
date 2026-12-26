@@ -27,6 +27,7 @@ import { PromotionModule } from './modules/promotion/promotion.module';
 import { SupportModule } from './modules/support/support.module';
 import { UploadModule } from './modules/upload/upload.module';
 import { PaymentModule } from './modules/payment/payment.module';
+import { StripeConfigModule } from './modules/stripe-config/stripe-config.module';
 import { FavoriteModule } from './modules/favorite/favorite.module';
 import { ReviewModule } from './modules/review/review.module';
 import { ModerationModule } from './modules/moderation/moderation.module';
@@ -60,6 +61,7 @@ const rateLimit = (name: string, fallback: number) => {
     StorageModule,
     RealtimeModule,
     FirebaseMessagingModule,
+    StripeConfigModule,
     AuthModule,
     UserModule,
     SellerModule,

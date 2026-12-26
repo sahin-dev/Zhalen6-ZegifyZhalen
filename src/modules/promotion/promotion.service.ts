@@ -1,4 +1,11 @@
-import { BadRequestException, Injectable } from '@nestjs/common';
+import {
+  BadRequestException,
+  Injectable,
+  Logger,
+  NotFoundException,
+  OnModuleDestroy,
+  OnModuleInit,
+} from '@nestjs/common';
 import { PrismaService } from '../../prisma/prisma.service';
 import { CreatePromotionDto } from './dto/create-promotion.dto';
 
@@ -29,9 +36,44 @@ const PLANS = {
   },
 } as const;
 
+const EXPIRY_SWEEP_INTERVAL_MS = 5 * 60 * 1000;
+const promotionDetails = {
+  products: { include: { product: true } },
+  payment: true,
+} as const;
+
+/**
+ * A pending promotion may only be cancelled while nothing was paid: no
+ * payment row, or a failed one. A PENDING row is a store purchase that was
+ * verified and is being fulfilled, so it must never be cancelled.
+ */
+const UNPAID = [
+  { payment: { is: null } },
+  { payment: { is: { status: 'FAILED' as const } } },
+];
+
 @Injectable()
-export class PromotionService {
+export class PromotionService implements OnModuleInit, OnModuleDestroy {
+  private readonly logger = new Logger(PromotionService.name);
+  private expiryTimer?: NodeJS.Timeout;
+
   constructor(private readonly prisma: PrismaService) {}
+
+  onModuleInit() {
+    if (process.env.NODE_ENV === 'test' || this.paymentTimeoutMinutes() <= 0) {
+      return;
+    }
+    this.expiryTimer = setInterval(() => {
+      this.expireUnpaidPromotions().catch((error: unknown) =>
+        this.logger.error('Unpaid promotion expiry sweep failed', error),
+      );
+    }, EXPIRY_SWEEP_INTERVAL_MS);
+    this.expiryTimer.unref();
+  }
+
+  onModuleDestroy() {
+    if (this.expiryTimer) clearInterval(this.expiryTimer);
+  }
 
   plans() {
     return Object.values(PLANS);
@@ -55,6 +97,7 @@ export class PromotionService {
     }
     if (!selectedIds.length)
       throw new BadRequestException('No products are available to promote');
+    await this.expireStalePromotions();
     const ownedCount = await this.prisma.product.count({
       where: {
         id: { in: selectedIds },
@@ -67,6 +110,7 @@ export class PromotionService {
         'One or more products are unavailable or do not belong to this seller',
       );
 
+    // Only a running promotion blocks; CANCELLED/EXPIRED/unpaid ones never do.
     const alreadyPromoted = await this.prisma.promotionProduct.count({
       where: {
         product_id: { in: selectedIds },
@@ -92,15 +136,45 @@ export class PromotionService {
   }
 
   async mine(sellerId: string) {
-    await this.expireEndedPromotions();
+    await this.expireStalePromotions();
     return this.prisma.promotionSubscription.findMany({
       where: { seller_id: sellerId },
-      include: { products: { include: { product: true } }, payment: true },
+      include: promotionDetails,
       orderBy: { createdAt: 'desc' },
     });
   }
 
+  /** Lets a seller abandon a promotion they have not paid for. */
+  async cancel(sellerId: string, id: string) {
+    const promotion = await this.prisma.promotionSubscription.findFirst({
+      where: { id, seller_id: sellerId },
+      include: { payment: true },
+    });
+    if (!promotion) throw new NotFoundException('Promotion not found');
+    const unpaid = !promotion.payment || promotion.payment.status === 'FAILED';
+    // Already cancelled while unpaid (e.g. by the payment timeout): no-op.
+    if (promotion.status === 'CANCELLED' && unpaid && !promotion.startsAt) {
+      return this.findWithDetails(id);
+    }
+    if (promotion.status !== 'PENDING_PAYMENT' || !unpaid) {
+      throw new BadRequestException(
+        'Only unpaid pending promotions can be cancelled',
+      );
+    }
+    const cancelled = await this.prisma.promotionSubscription.updateMany({
+      where: { id, seller_id: sellerId, status: 'PENDING_PAYMENT', OR: UNPAID },
+      data: { status: 'CANCELLED' },
+    });
+    if (cancelled.count !== 1) {
+      throw new BadRequestException(
+        'Only unpaid pending promotions can be cancelled',
+      );
+    }
+    return this.findWithDetails(id);
+  }
+
   async activate(id: string) {
+    await this.expireStalePromotions();
     const promotion = await this.prisma.promotionSubscription.findUnique({
       where: { id },
       include: { payment: true },
@@ -131,7 +205,7 @@ export class PromotionService {
   }
 
   async promoted() {
-    await this.expireEndedPromotions();
+    await this.expireStalePromotions();
     return this.prisma.promotionSubscription.findMany({
       where: { status: 'ACTIVE', endsAt: { gt: new Date() } },
       include: {
@@ -142,6 +216,44 @@ export class PromotionService {
       },
       orderBy: [{ plan: 'desc' }, { startsAt: 'desc' }],
     });
+  }
+
+  /**
+   * Cancels promotions that stayed in PENDING_PAYMENT longer than
+   * PROMOTION_PAYMENT_TIMEOUT_MINUTES with nothing paid, so abandoned store
+   * checkouts do not linger. A late store purchase can still activate them
+   * (see PaymentService).
+   */
+  async expireUnpaidPromotions(now = new Date()) {
+    const minutes = this.paymentTimeoutMinutes();
+    if (minutes <= 0) return { cancelled: 0 };
+    const cutoff = new Date(now.getTime() - minutes * 60_000);
+    const result = await this.prisma.promotionSubscription.updateMany({
+      where: {
+        status: 'PENDING_PAYMENT',
+        createdAt: { lt: cutoff },
+        OR: UNPAID,
+      },
+      data: { status: 'CANCELLED' },
+    });
+    return { cancelled: result.count };
+  }
+
+  private async expireStalePromotions() {
+    await this.expireEndedPromotions();
+    await this.expireUnpaidPromotions();
+  }
+
+  private findWithDetails(id: string) {
+    return this.prisma.promotionSubscription.findUniqueOrThrow({
+      where: { id },
+      include: promotionDetails,
+    });
+  }
+
+  private paymentTimeoutMinutes() {
+    const minutes = Number(process.env.PROMOTION_PAYMENT_TIMEOUT_MINUTES ?? 30);
+    return Number.isFinite(minutes) ? minutes : 30;
   }
 
   private expireEndedPromotions() {

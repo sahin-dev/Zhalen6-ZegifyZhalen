@@ -246,6 +246,7 @@ export class UserService {
           image_urls: [],
           verification_document_url: null,
           stock: 0,
+          size_stocks: [],
           is_published: false,
         },
       });
@@ -260,6 +261,7 @@ export class UserService {
           full_name: 'Deleted User',
           avatar_url: null,
           stripe_account_id: null,
+          stripe_config_id: null,
           suspended_until: null,
           address: null,
           hashed_password: anonymizedPassword,

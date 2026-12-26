@@ -43,6 +43,8 @@ model SellerTransfer {
   order_id             String               @unique
   seller_id            String
   stripe_account_id    String
+  /// StripeConfig (platform) the charge and transfer belong to (null = "env").
+  stripe_config_id     String?
   charge_id            String
   currency             String
   subtotal_minor       Int

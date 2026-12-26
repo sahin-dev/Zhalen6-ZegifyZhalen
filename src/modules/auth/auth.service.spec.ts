@@ -253,9 +253,32 @@ describe('AuthService email verification', () => {
         password: 'Password123!',
         accepted_terms: true,
       }),
-    ).rejects.toThrow('User with this email or phone already exists');
+    ).rejects.toMatchObject({
+      response: {
+        field: 'phone',
+        message: 'This phone number is already linked to another account',
+      },
+    });
     expect(prisma.user.findFirst).toHaveBeenCalledWith({
       where: { OR: [{ email: 'other@zegify.local' }, { phone: user.phone }] },
+    });
+  });
+
+  it('says the email is taken when the email matches', async () => {
+    const { service, prisma, user } = setup();
+    prisma.user.findFirst.mockResolvedValueOnce(user);
+
+    await expect(
+      service.signUp({
+        full_name: user.full_name,
+        email: user.email,
+        phone: '+15550000000',
+        password: 'Password123!',
+        accepted_terms: true,
+      }),
+    ).rejects.toMatchObject({
+      status: 409,
+      response: { field: 'email', message: 'This email is already registered' },
     });
   });
 

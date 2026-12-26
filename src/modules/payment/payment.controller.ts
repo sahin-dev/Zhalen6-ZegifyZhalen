@@ -1,5 +1,5 @@
 import { SkipThrottle } from '@nestjs/throttler';
-import { Body, Controller, Headers, Param, Post, Req } from '@nestjs/common';
+import { Body, Controller, Get, Headers, Param, Post, Req } from '@nestjs/common';
 import type { RawBodyRequest } from '@nestjs/common';
 import type { Request } from 'express';
 import { CurrentUser, Public, Roles } from '../../common/decorators';
@@ -10,6 +10,13 @@ import { ConfirmGooglePromotionDto } from './dto/confirm-google-promotion.dto';
 @Controller('payments')
 export class PaymentController {
   constructor(private readonly payments: PaymentService) {}
+
+  /** Publishable key of the active Stripe platform; apps read it at startup. */
+  @Public()
+  @Get('stripe/config')
+  stripeConfig() {
+    return this.payments.publicStripeConfig();
+  }
 
   @Post('orders/:orderId/intent')
   @Roles('BUYER')

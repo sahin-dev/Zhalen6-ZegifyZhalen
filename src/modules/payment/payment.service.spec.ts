@@ -20,8 +20,25 @@ const payment = {
   promotion_id: null,
 };
 
+const activeConfig = { id: 'env', currency: 'usd', publishable_key: 'pk_test_123' };
+
+/** Stand-in for StripeClientService: every config resolves to `stripe`. */
+function fakeStripeClients(stripe: unknown = {}, config = activeConfig) {
+  return {
+    getActive: jest.fn().mockResolvedValue({ config, stripe }),
+    findActiveConfig: jest.fn().mockResolvedValue(config),
+    forConfig: jest.fn().mockResolvedValue(stripe),
+    resolveId: (id?: string | null) => id || 'env',
+    webhookCandidates: jest
+      .fn()
+      .mockResolvedValue([{ config, secret: 'whsec_test', stripe }]),
+  };
+}
+
 function setStripe(service: PaymentService, stripe: unknown) {
-  Object.defineProperty(service, 'stripe', { value: stripe });
+  Object.defineProperty(service, 'stripeClients', {
+    value: fakeStripeClients(stripe),
+  });
 }
 
 describe('PaymentService', () => {
@@ -59,7 +76,7 @@ describe('PaymentService', () => {
       },
     };
     const create = jest.fn().mockResolvedValue(intent);
-    const service = new PaymentService(prisma as never);
+    const service = new PaymentService(prisma as never, fakeStripeClients() as never);
     setStripe(service, {
       paymentIntents: { create, retrieve: jest.fn() },
     });
@@ -86,6 +103,7 @@ describe('PaymentService', () => {
       status: 'requires_payment_method',
       amount: 1299,
       currency: 'usd',
+      publishable_key: 'pk_test_123',
     });
   });
 
@@ -132,7 +150,7 @@ describe('PaymentService', () => {
         },
       },
     };
-    const service = new PaymentService(prisma as never);
+    const service = new PaymentService(prisma as never, fakeStripeClients() as never);
     setStripe(service, {
       webhooks: { constructEvent: jest.fn().mockReturnValue(event) },
     });
@@ -175,7 +193,7 @@ describe('PaymentService', () => {
         },
       },
     };
-    const service = new PaymentService(prisma as never);
+    const service = new PaymentService(prisma as never, fakeStripeClients() as never);
     setStripe(service, {
       webhooks: { constructEvent: jest.fn().mockReturnValue(event) },
     });
@@ -214,7 +232,7 @@ describe('PaymentService', () => {
       status: 'pending',
     };
     const create = jest.fn().mockResolvedValue(refund);
-    const service = new PaymentService(prisma as never);
+    const service = new PaymentService(prisma as never, fakeStripeClients() as never);
     setStripe(service, { refunds: { create, retrieve: jest.fn() } });
 
     await expect(service.refundOrder('order-id')).resolves.toEqual({
@@ -261,7 +279,7 @@ describe('store refund notifications', () => {
       voidedPurchaseNotification: { productType: 2, refundType: 1, purchaseToken: 'token' },
     })).toString('base64');
     try {
-      const service = new PaymentService(prisma as never);
+      const service = new PaymentService(prisma as never, fakeStripeClients() as never);
       await expect(service.handleGoogleNotification('Bearer signed', { message: { data: payload } }))
         .resolves.toEqual({ received: true });
       expect(prisma.payment.findUnique).toHaveBeenCalledWith({
@@ -317,7 +335,7 @@ describe('Google purchase notifications', () => {
 
   it('acknowledges an unlinked purchase instead of forcing endless redelivery', async () => {
     const prisma = { payment: { findUnique: jest.fn().mockResolvedValue(null) } };
-    const service = new PaymentService(prisma as never);
+    const service = new PaymentService(prisma as never, fakeStripeClients() as never);
     mockPurchase(service, {});
     await expect(service.handleGoogleNotification('Bearer signed', { message: { data: purchasePayload } }))
       .resolves.toEqual({ received: true });
@@ -329,12 +347,20 @@ describe('Google purchase notifications', () => {
       payment: { findUnique: jest.fn().mockResolvedValue(null), upsert: jest.fn() },
       promotionSubscription: { findFirst: jest.fn().mockResolvedValue(promotion) },
     };
-    const service = new PaymentService(prisma as never);
+    const service = new PaymentService(prisma as never, fakeStripeClients() as never);
     mockPurchase(service, { obfuscatedAccountId: 'promotion-id' });
     const fulfill = jest.spyOn(service as never, 'fulfillStorePromotion').mockResolvedValue(undefined as never);
     await service.handleGoogleNotification('Bearer signed', { message: { data: purchasePayload } });
     expect(prisma.promotionSubscription.findFirst).toHaveBeenCalledWith({
-      where: { id: 'promotion-id', plan: 'PRO', status: 'PENDING_PAYMENT' },
+      where: {
+        id: 'promotion-id',
+        plan: 'PRO',
+        OR: [
+          { status: 'PENDING_PAYMENT' },
+          { status: 'CANCELLED', startsAt: null },
+          { status: 'CANCELLED', startsAt: { isSet: false } },
+        ],
+      },
     });
     expect(prisma.payment.upsert).toHaveBeenCalledWith(expect.objectContaining({
       where: { promotion_id: 'promotion-id' },
@@ -349,24 +375,33 @@ describe('Google purchase notifications', () => {
       payment: { findUnique: jest.fn().mockResolvedValue(null), upsert: jest.fn() },
       promotionSubscription: { findFirst: jest.fn().mockResolvedValue(promotion) },
     };
-    const service = new PaymentService(prisma as never);
+    const service = new PaymentService(prisma as never, fakeStripeClients() as never);
     mockPurchase(service, { obfuscatedAccountId: 'seller-id', obfuscatedProfileId: 'promotion-id' });
     jest.spyOn(service as never, 'fulfillStorePromotion').mockResolvedValue(undefined as never);
     await service.handleGoogleNotification('Bearer signed', { message: { data: purchasePayload } });
     expect(prisma.promotionSubscription.findFirst).toHaveBeenCalledWith({
-      where: { id: 'promotion-id', seller_id: 'seller-id', plan: 'PRO', status: 'PENDING_PAYMENT' },
+      where: {
+        id: 'promotion-id',
+        seller_id: 'seller-id',
+        plan: 'PRO',
+        OR: [
+          { status: 'PENDING_PAYMENT' },
+          { status: 'CANCELLED', startsAt: null },
+          { status: 'CANCELLED', startsAt: { isSet: false } },
+        ],
+      },
     });
   });
 
   it('asks Pub/Sub to retry when Google Play cannot be reached', async () => {
-    const service = new PaymentService({} as never);
+    const service = new PaymentService({} as never, fakeStripeClients() as never);
     jest.spyOn(service as never, 'getGooglePurchase').mockRejectedValue(new Error('timeout') as never);
     await expect(service.handleGoogleNotification('Bearer signed', { message: { data: purchasePayload } }))
       .rejects.toBeInstanceOf(ServiceUnavailableException);
   });
 
   it('acknowledges a permanent Play API failure so the message stops redelivering', async () => {
-    const service = new PaymentService({} as never);
+    const service = new PaymentService({} as never, fakeStripeClients() as never);
     jest.spyOn(service as never, 'getGooglePurchase').mockRejectedValue(
       Object.assign(new Error('insufficient permissions'), { response: { status: 403 } }) as never,
     );
@@ -380,7 +415,7 @@ describe('Google purchase notifications', () => {
       payment: { findUnique: jest.fn().mockResolvedValue(null), upsert: jest.fn() },
       promotionSubscription: { findFirst: jest.fn().mockResolvedValue(promotion), findUnique: jest.fn().mockResolvedValue(promotion) },
     };
-    const service = new PaymentService(prisma as never);
+    const service = new PaymentService(prisma as never, fakeStripeClients() as never);
     mockPurchase(service, { obfuscatedAccountId: 'promotion-id' });
     const fulfill = jest.spyOn(service as never, 'fulfillStorePromotion').mockResolvedValue(undefined as never);
     await service.confirmGooglePromotion('seller-id', 'promotion-id', 'token-1234567890abcdef');
@@ -393,7 +428,7 @@ describe('Google purchase notifications', () => {
       payment: { findUnique: jest.fn().mockResolvedValue(null) },
       promotionSubscription: { findFirst: jest.fn().mockResolvedValue(promotion) },
     };
-    const service = new PaymentService(prisma as never);
+    const service = new PaymentService(prisma as never, fakeStripeClients() as never);
     mockPurchase(service, { obfuscatedAccountId: 'other-promotion' });
     await expect(service.confirmGooglePromotion('seller-id', 'promotion-id', 'token-1234567890abcdef'))
       .rejects.toBeInstanceOf(BadRequestException);
@@ -407,7 +442,7 @@ describe('Apple promotion confirmation', () => {
       payment: { findUnique: jest.fn().mockResolvedValue(null), upsert: jest.fn() },
       promotionSubscription: { findFirst: jest.fn().mockResolvedValue(promotion), findUnique: jest.fn().mockResolvedValue(promotion) },
     };
-    const service = new PaymentService(prisma as never);
+    const service = new PaymentService(prisma as never, fakeStripeClients() as never);
     jest.spyOn(service as never, 'getAppleTransaction').mockResolvedValue({
       transactionId: '2000001', productId: 'com.zhalen.zegify.promo.pro', price: 39990, currency: 'USD',
     } as never);
@@ -441,7 +476,7 @@ describe('seller transfers', () => {
       },
     };
     const create = jest.fn().mockResolvedValue({ id: 'tr_123', amount: 1930, currency: 'usd' });
-    const service = new PaymentService(prisma as never);
+    const service = new PaymentService(prisma as never, fakeStripeClients() as never);
     setStripe(service, {
       accounts: { retrieve: jest.fn().mockResolvedValue({ details_submitted: true, charges_enabled: true, payouts_enabled: true }) },
       paymentIntents: { retrieve: jest.fn().mockResolvedValue({ status: 'succeeded', latest_charge: {
@@ -460,7 +495,143 @@ describe('seller transfers', () => {
 
   it('rejects a refund before creating a transfer', async () => {
     const prisma = { order: { findUnique: jest.fn().mockResolvedValue({ ...order, refund: { id: 'refund-id' } }) } };
-    const service = new PaymentService(prisma as never);
+    const service = new PaymentService(prisma as never, fakeStripeClients() as never);
     await expect(service.transferCompletedOrder('order-id')).rejects.toBeInstanceOf(BadRequestException);
+  });
+});
+
+describe('Stripe platform changes', () => {
+  it('replaces an open intent from a retired platform with one on the active platform', async () => {
+    const pending = {
+      ...payment,
+      provider_payment_id: 'pi_old',
+      stripe_config_id: 'old-config',
+    };
+    const prisma = {
+      order: {
+        findFirst: jest.fn().mockResolvedValue({
+          id: 'order-id',
+          user_id: 'buyer-id',
+          status: 'pending',
+          total: 12.99,
+        }),
+      },
+      payment: {
+        upsert: jest.fn().mockResolvedValue(pending),
+        update: jest.fn().mockResolvedValue({}),
+      },
+    };
+    const oldStripe = {
+      paymentIntents: {
+        retrieve: jest
+          .fn()
+          .mockResolvedValue({ id: 'pi_old', status: 'requires_payment_method' }),
+        cancel: jest.fn().mockResolvedValue({}),
+      },
+    };
+    const newStripe = {
+      paymentIntents: {
+        create: jest.fn().mockResolvedValue({
+          id: 'pi_new',
+          client_secret: 'pi_new_secret',
+          status: 'requires_payment_method',
+          amount: 1299,
+          currency: 'usd',
+        }),
+        retrieve: jest.fn(),
+      },
+    };
+    const newConfig = { id: 'new-config', currency: 'usd', publishable_key: 'pk_test_new' };
+    const clients = {
+      ...fakeStripeClients(newStripe, newConfig),
+      forConfig: jest.fn().mockResolvedValue(oldStripe),
+    };
+    const service = new PaymentService(prisma as never, clients as never);
+
+    const result = await service.createOrderIntent('buyer-id', 'order-id');
+
+    expect(clients.forConfig).toHaveBeenCalledWith('old-config');
+    expect(oldStripe.paymentIntents.cancel).toHaveBeenCalledWith('pi_old');
+    expect(newStripe.paymentIntents.retrieve).not.toHaveBeenCalled();
+    expect(newStripe.paymentIntents.create).toHaveBeenCalledWith(
+      expect.anything(),
+      { idempotencyKey: 'payment-payment-id-after-pi_old' },
+    );
+    expect(prisma.payment.update).toHaveBeenCalledWith({
+      where: { id: 'payment-id' },
+      data: {
+        provider_payment_id: 'pi_new',
+        status: 'PENDING',
+        stripe_config_id: 'new-config',
+      },
+    });
+    expect(result.publishable_key).toBe('pk_test_new');
+  });
+
+  it('accepts webhooks signed by a retired platform', async () => {
+    const reject = jest.fn(() => {
+      throw new Error('bad signature');
+    });
+    const accept = jest.fn().mockReturnValue({ type: 'ping', data: { object: {} } });
+    const clients = {
+      ...fakeStripeClients(),
+      webhookCandidates: jest.fn().mockResolvedValue([
+        { config: { id: 'active' }, secret: 'whsec_new', stripe: { webhooks: { constructEvent: reject } } },
+        { config: { id: 'env' }, secret: 'whsec_old', stripe: { webhooks: { constructEvent: accept } } },
+      ]),
+    };
+    const service = new PaymentService({} as never, clients as never);
+
+    await expect(
+      service.handleWebhook(Buffer.from('{}'), 'signature'),
+    ).resolves.toEqual({ received: true });
+    expect(accept).toHaveBeenCalledWith(expect.any(Buffer), 'signature', 'whsec_old');
+  });
+
+  it('pays an order from a retired platform to the seller account removed from it', async () => {
+    const order = {
+      id: 'order-id', status: 'completed', refund: null, seller_transfer: null,
+      payment: { status: 'SUCCEEDED', currency: 'usd', provider_payment_id: 'pi_123', stripe_config_id: 'old-config' },
+      items: [{ seller_id: 'seller-id', item_unit_price: 10, item_quantity: '1' }],
+    };
+    const record = {
+      id: 'ledger-id', order_id: 'order-id', status: 'PENDING',
+      stripe_account_id: 'acct_old', charge_id: 'ch_123', currency: 'usd', amount_minor: 930,
+    };
+    const prisma = {
+      order: { findUnique: jest.fn().mockResolvedValue(order) },
+      user: { findUnique: jest.fn().mockResolvedValue({
+        id: 'seller-id', stripe_account_id: 'acct_new', stripe_config_id: 'new-config',
+      }) },
+      stripeAccountRemoval: { findFirst: jest.fn().mockResolvedValue({ stripe_account_id: 'acct_old' }) },
+      sellerTransfer: {
+        upsert: jest.fn().mockResolvedValue(record),
+        update: jest.fn().mockResolvedValue({ ...record, status: 'TRANSFERRED' }),
+      },
+    };
+    const create = jest.fn().mockResolvedValue({ id: 'tr_1', amount: 930, currency: 'usd' });
+    const stripe = {
+      accounts: { retrieve: jest.fn().mockResolvedValue({ details_submitted: true, charges_enabled: false, payouts_enabled: true }) },
+      paymentIntents: { retrieve: jest.fn().mockResolvedValue({ status: 'succeeded', latest_charge: {
+        id: 'ch_123', balance_transaction: { currency: 'usd', fee: 70 },
+      } }) },
+      transfers: { list: jest.fn().mockResolvedValue({ data: [] }), create },
+    };
+    const clients = fakeStripeClients(stripe);
+    const service = new PaymentService(prisma as never, clients as never);
+
+    await service.transferCompletedOrder('order-id');
+
+    expect(clients.forConfig).toHaveBeenCalledWith('old-config');
+    expect(prisma.stripeAccountRemoval.findFirst).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { seller_id: 'seller-id', stripe_config_id: 'old-config' } }),
+    );
+    expect(create).toHaveBeenCalledWith(
+      expect.objectContaining({ destination: 'acct_old' }),
+      expect.anything(),
+    );
+    expect(prisma.sellerTransfer.upsert).toHaveBeenCalledWith(expect.objectContaining({
+      create: expect.objectContaining({ stripe_account_id: 'acct_old', stripe_config_id: 'old-config' }),
+    }));
   });
 });

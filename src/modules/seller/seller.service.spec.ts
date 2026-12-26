@@ -26,13 +26,22 @@ describe('SellerService', () => {
     const createLink = jest
       .fn()
       .mockResolvedValue({ url: 'https://connect.stripe.com/test' });
-    const service = new SellerService(prisma as never);
-    Object.defineProperty(service, 'stripe', {
-      value: {
-        accounts: { create: jest.fn().mockResolvedValue({ id: 'acct_123' }) },
-        accountLinks: { create: createLink },
-      },
+    const stripe = {
+      accounts: { create: jest.fn().mockResolvedValue({ id: 'acct_123' }) },
+      accountLinks: { create: createLink },
+    };
+    const clients = {
+      getActive: jest.fn().mockResolvedValue({ config: { id: 'env' }, stripe }),
+      resolveId: (id?: string | null) => id || 'env',
+    };
+    Object.assign(prisma, {
+      stripeAccountRemoval: { count: jest.fn().mockResolvedValue(0) },
     });
+    const service = new SellerService(
+      prisma as never,
+      clients as never,
+      {} as never,
+    );
     try {
       await expect(service.stripeOnboarding('seller-id')).resolves.toEqual({
         url: 'https://connect.stripe.com/test',
@@ -75,7 +84,7 @@ describe('SellerService', () => {
     const prisma = {
       businessProfile: { findMany: jest.fn().mockResolvedValue([]) },
     };
-    const service = new SellerService(prisma as never);
+    const service = new SellerService(prisma as never, {} as never, {} as never);
 
     await service.listPending();
 
@@ -111,7 +120,7 @@ describe('SellerService', () => {
           callback(tx),
       ),
     };
-    const service = new SellerService(prisma as never);
+    const service = new SellerService(prisma as never, {} as never, {} as never);
 
     const result = await service.review('seller-id', { status: 'APPROVED' });
 
@@ -138,7 +147,7 @@ describe('SellerService', () => {
   });
 
   it('requires an explanation when rejecting a seller', async () => {
-    const service = new SellerService({} as never);
+    const service = new SellerService({} as never, {} as never, {} as never);
 
     await expect(
       service.review('seller-id', { status: 'REJECTED' }),
@@ -172,7 +181,7 @@ describe('SellerService', () => {
         ]),
       },
     };
-    const service = new SellerService(prisma as never);
+    const service = new SellerService(prisma as never, {} as never, {} as never);
 
     const result = await service.getTopDeals('seller-id', 1, 5);
 

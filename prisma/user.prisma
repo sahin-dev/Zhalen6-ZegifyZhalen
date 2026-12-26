@@ -9,6 +9,8 @@ model User {
   is_blocked        Boolean   @default(false)
   suspended_until   DateTime?
   stripe_account_id String?   @unique
+  /// StripeConfig the connected account was created under (null = "env").
+  stripe_config_id  String?
   email_verified    Boolean   @default(false)
   deletedAt         DateTime?
   terms_accepted_at DateTime?
@@ -40,6 +42,7 @@ model User {
 
   role UserRole @default(BUYER)
 
+  @@index([stripe_config_id])
   @@map("users")
 }
 

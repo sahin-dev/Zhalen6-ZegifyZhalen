@@ -1,12 +1,22 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Optional } from '@nestjs/common';
 import { PrismaService } from '../../prisma/prisma.service';
+import { StripeClientService } from '../stripe-config/stripe-client.service';
 
 @Injectable()
 export class DashboardService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    @Optional() private readonly stripeClients?: StripeClientService,
+  ) {}
+
+  /** Reporting currency follows the active Stripe configuration. */
+  private async currency() {
+    if (this.stripeClients) return this.stripeClients.activeCurrency();
+    return process.env.STRIPE_CURRENCY?.trim().toLowerCase() || 'usd';
+  }
 
   async getSummary() {
-    const currency = process.env.STRIPE_CURRENCY?.trim().toLowerCase() || 'usd';
+    const currency = await this.currency();
     const now = new Date();
     const [
       totalUsers,
@@ -58,7 +68,7 @@ export class DashboardService {
   async getGrowth(year: number) {
     const start = new Date(Date.UTC(year, 0, 1));
     const end = new Date(Date.UTC(year + 1, 0, 1));
-    const currency = process.env.STRIPE_CURRENCY?.trim().toLowerCase() || 'usd';
+    const currency = await this.currency();
     // Prisma's raw aggregation API takes Extended JSON, hence `$date`.
     const range = {
       $gte: { $date: start.toISOString() },

@@ -15,6 +15,8 @@ import { PaginationService } from '../../common/services/pagination.service';
 import { PrismaService } from '../../prisma/prisma.service';
 import { OrderStatus, Prisma } from '../../../generated/prisma/client';
 import {
+  BuyNowDto,
+  BuyNowQuoteQueryDto,
   CreateOrderDto,
   CreateRefundDto,
   ReviewRefundDto,
@@ -23,8 +25,23 @@ import {
 } from './dto/create-order.dto';
 import { PaymentService } from '../payment/payment.service';
 import { notifyOrderUpdate, shortOrderId } from './order-notifications';
+import {
+  assertSizeStockAvailable,
+  findSizeStock,
+  resolveProductSize,
+  sizeStocksOf,
+  tracksSizeStock,
+} from '../product/size-stock';
 
 type OrderStatusValue = `${OrderStatus}`;
+
+/** One product line to order, from the cart or from Buy Now. */
+type OrderLine = {
+  product_id: string;
+  quantity: number;
+  selected_size: string;
+  product: Prisma.ProductGetPayload<{ include: { category: true } }>;
+};
 
 /**
  * Allowed status changes. Payment success does not change the status: a paid
@@ -89,38 +106,28 @@ export class OrderService implements OnModuleInit, OnModuleDestroy {
     if (this.expiryTimer) clearInterval(this.expiryTimer);
   }
 
-  async quote(userId: string) {
-    const configuredDeliveryFee = Number(process.env.DELIVERY_FEE ?? 0);
-    const deliveryFee = Number.isFinite(configuredDeliveryFee)
-      ? configuredDeliveryFee
-      : 0;
+  async quote(userId: string, cartItemIds?: string | string[]) {
+    const selectedIds = this.parseCartItemIds(cartItemIds);
     const cart = await this.prisma.cart.findUnique({
       where: { user_id: userId },
       include: { cart_items: { include: { product: true } } },
     });
-    if (!cart?.cart_items.length) {
-      return { subtotal: 0, delivery_fee: 0, total: 0 };
-    }
-    const sellerCount = new Set(
-      cart.cart_items.map((item) => item.product.seller_id),
-    ).size;
-    const subtotal = cart.cart_items.reduce(
-      (sum, item) => sum + item.product.price * item.quantity,
-      0,
+    const items = this.selectCartItems(cart?.cart_items ?? [], selectedIds);
+    return this.priceLines(items);
+  }
+
+  /** Prices a single product for the Buy Now sheet; validates like buyNow. */
+  async buyNowQuote(query: BuyNowQuoteQueryDto) {
+    const line = await this.buyNowLine(
+      this.prisma,
+      query.product_id,
+      query.quantity,
+      query.selected_size,
     );
-    const totalDeliveryFee = deliveryFee * sellerCount;
-    return {
-      subtotal: Number(subtotal.toFixed(2)),
-      delivery_fee: Number(totalDeliveryFee.toFixed(2)),
-      total: Number((subtotal + totalDeliveryFee).toFixed(2)),
-    };
+    return this.priceLines([line]);
   }
 
   async checkout(userId: string, dto: CreateOrderDto) {
-    const configuredDeliveryFee = Number(process.env.DELIVERY_FEE ?? 0);
-    const deliveryFee = Number.isFinite(configuredDeliveryFee)
-      ? configuredDeliveryFee
-      : 0;
     return this.prisma.$transaction(async (tx) => {
       const cart = await tx.cart.findUnique({
         where: { user_id: userId },
@@ -128,84 +135,258 @@ export class OrderService implements OnModuleInit, OnModuleDestroy {
           cart_items: { include: { product: { include: { category: true } } } },
         },
       });
-      if (!cart?.cart_items.length)
+      const items = this.selectCartItems(
+        cart?.cart_items ?? [],
+        dto.cart_item_ids,
+      );
+      if (!cart || !items.length)
         throw new BadRequestException('Cart is empty');
-      for (const item of cart.cart_items) {
-        if (!item.product.is_published || item.product.stock < item.quantity) {
-          throw new BadRequestException(
-            `${item.product.title} is unavailable in the requested quantity`,
-          );
-        }
-      }
 
-      for (const item of cart.cart_items) {
-        const reserved = await tx.product.updateMany({
-          where: {
-            id: item.product_id,
-            is_published: true,
-            stock: { gte: item.quantity },
-          },
-          data: { stock: { decrement: item.quantity } },
-        });
-        if (reserved.count !== 1) {
-          throw new BadRequestException(
-            `${item.product.title} just became unavailable. Refresh your cart and try again`,
-          );
-        }
-      }
+      const result = await this.placeOrders(
+        tx,
+        userId,
+        dto.delivery_address,
+        items,
+      );
 
-      const itemsBySeller = new Map<string, typeof cart.cart_items>();
-      for (const item of cart.cart_items) {
-        const sellerItems = itemsBySeller.get(item.product.seller_id) ?? [];
-        sellerItems.push(item);
-        itemsBySeller.set(item.product.seller_id, sellerItems);
-      }
-
-      const orders: Prisma.OrderGetPayload<{
-        include: { items: true; logs: true };
-      }>[] = [];
-      for (const sellerItems of itemsBySeller.values()) {
-        const subtotal = sellerItems.reduce(
-          (sum, item) => sum + item.product.price * item.quantity,
-          0,
-        );
-        orders.push(
-          await tx.order.create({
-            data: {
-              user_id: userId,
-              total: Number((subtotal + deliveryFee).toFixed(2)),
-              delivery_fee: deliveryFee,
-              delivery_address: dto.delivery_address,
-              items: {
-                create: sellerItems.map((item) => ({
-                  product_id: item.product_id,
-                  seller_id: item.product.seller_id,
-                  item_title: item.product.title,
-                  item_image_urls: item.product.image_urls,
-                  item_category_name: item.product.category.title,
-                  item_available_sizes: item.product.sizes,
-                  item_selected_size: item.selected_size || null,
-                  item_unit_price: item.product.price,
-                  item_quantity: item.quantity.toString(),
-                })),
-              },
-              logs: { create: { title: 'Order created' } },
-            },
-            include: { items: true, logs: true },
-          }),
-        );
-      }
-
-      await tx.cartItem.deleteMany({ where: { cart_id: cart.id } });
-      return {
-        orders,
-        data: orders,
-        total_orders: orders.length,
-        total: Number(
-          orders.reduce((sum, order) => sum + order.total, 0).toFixed(2),
-        ),
-      };
+      await tx.cartItem.deleteMany({
+        where: dto.cart_item_ids
+          ? { cart_id: cart.id, id: { in: items.map((item) => item.id) } }
+          : { cart_id: cart.id },
+      });
+      return result;
     });
+  }
+
+  /** Orders one product immediately; the buyer's cart is left untouched. */
+  async buyNow(userId: string, dto: BuyNowDto) {
+    return this.prisma.$transaction(async (tx) => {
+      const line = await this.buyNowLine(
+        tx,
+        dto.product_id,
+        dto.quantity,
+        dto.selected_size,
+      );
+      return this.placeOrders(tx, userId, dto.delivery_address, [line]);
+    });
+  }
+
+  private async buyNowLine(
+    client: Prisma.TransactionClient,
+    productId: string,
+    quantity: number,
+    requestedSize?: string,
+  ): Promise<OrderLine> {
+    const product = await client.product.findFirst({
+      where: { id: productId, is_published: true },
+      include: { category: true },
+    });
+    if (!product)
+      throw new NotFoundException('Product not found or not available');
+    const selectedSize = resolveProductSize(product, requestedSize, {
+      requireChoice: true,
+    });
+    if (tracksSizeStock(product)) {
+      assertSizeStockAvailable(product, selectedSize, quantity);
+    } else if (product.stock < quantity) {
+      throw new BadRequestException('Requested quantity is not available');
+    }
+    return {
+      product_id: product.id,
+      quantity,
+      selected_size: selectedSize,
+      product,
+    };
+  }
+
+  /**
+   * Validates, reserves stock and creates one order per seller. Must run
+   * inside the caller's transaction so a failure releases every reservation.
+   */
+  private async placeOrders(
+    tx: Prisma.TransactionClient,
+    userId: string,
+    deliveryAddress: string,
+    lines: OrderLine[],
+  ) {
+    const deliveryFee = this.deliveryFee();
+    for (const line of lines) {
+      if (!line.product.is_published) {
+        throw new BadRequestException(
+          `${line.product.title} is unavailable in the requested quantity`,
+        );
+      }
+      if (tracksSizeStock(line.product)) {
+        assertSizeStockAvailable(
+          line.product,
+          line.selected_size,
+          line.quantity,
+        );
+      } else if (line.product.stock < line.quantity) {
+        throw new BadRequestException(
+          `${line.product.title} is unavailable in the requested quantity`,
+        );
+      }
+    }
+
+    for (const line of lines) {
+      const sizeEntry = findSizeStock(
+        sizeStocksOf(line.product),
+        line.selected_size,
+      );
+      // The filter re-checks stock at write time, so a concurrent purchase
+      // that drained the product (or this size) makes the update miss.
+      const reservation: Prisma.ProductUpdateManyArgs = sizeEntry
+        ? {
+            where: {
+              id: line.product_id,
+              is_published: true,
+              stock: { gte: line.quantity },
+              size_stocks: {
+                some: {
+                  size: sizeEntry.size,
+                  stock: { gte: line.quantity },
+                },
+              },
+            },
+            data: {
+              stock: { decrement: line.quantity },
+              size_stocks: {
+                updateMany: {
+                  where: { size: sizeEntry.size },
+                  data: { stock: { decrement: line.quantity } },
+                },
+              },
+            },
+          }
+        : {
+            where: {
+              id: line.product_id,
+              is_published: true,
+              stock: { gte: line.quantity },
+            },
+            data: { stock: { decrement: line.quantity } },
+          };
+      const reserved = await tx.product.updateMany(reservation);
+      if (reserved.count !== 1) {
+        throw new BadRequestException(
+          `${line.product.title} just became unavailable. Refresh your cart and try again`,
+        );
+      }
+    }
+
+    const linesBySeller = new Map<string, OrderLine[]>();
+    for (const line of lines) {
+      const sellerLines = linesBySeller.get(line.product.seller_id) ?? [];
+      sellerLines.push(line);
+      linesBySeller.set(line.product.seller_id, sellerLines);
+    }
+
+    const orders: Prisma.OrderGetPayload<{
+      include: { items: true; logs: true };
+    }>[] = [];
+    for (const sellerLines of linesBySeller.values()) {
+      const subtotal = sellerLines.reduce(
+        (sum, line) => sum + line.product.price * line.quantity,
+        0,
+      );
+      orders.push(
+        await tx.order.create({
+          data: {
+            user_id: userId,
+            total: Number((subtotal + deliveryFee).toFixed(2)),
+            delivery_fee: deliveryFee,
+            delivery_address: deliveryAddress,
+            items: {
+              create: sellerLines.map((line) => ({
+                product_id: line.product_id,
+                seller_id: line.product.seller_id,
+                item_title: line.product.title,
+                item_image_urls: line.product.image_urls,
+                item_category_name: line.product.category.title,
+                item_available_sizes: line.product.sizes,
+                item_selected_size: line.selected_size || null,
+                item_unit_price: line.product.price,
+                item_quantity: line.quantity.toString(),
+              })),
+            },
+            logs: { create: { title: 'Order created' } },
+          },
+          include: { items: true, logs: true },
+        }),
+      );
+    }
+
+    return {
+      orders,
+      data: orders,
+      total_orders: orders.length,
+      total: Number(
+        orders.reduce((sum, order) => sum + order.total, 0).toFixed(2),
+      ),
+    };
+  }
+
+  /** One delivery fee per seller, matching how checkout splits orders. */
+  private priceLines(
+    lines: Array<{
+      quantity: number;
+      product: { price: number; seller_id: string };
+    }>,
+  ) {
+    if (!lines.length) return { subtotal: 0, delivery_fee: 0, total: 0 };
+    const sellerCount = new Set(lines.map((line) => line.product.seller_id))
+      .size;
+    const subtotal = lines.reduce(
+      (sum, line) => sum + line.product.price * line.quantity,
+      0,
+    );
+    const totalDeliveryFee = this.deliveryFee() * sellerCount;
+    return {
+      subtotal: Number(subtotal.toFixed(2)),
+      delivery_fee: Number(totalDeliveryFee.toFixed(2)),
+      total: Number((subtotal + totalDeliveryFee).toFixed(2)),
+    };
+  }
+
+  /** Accepts `a,b` or repeated `cart_item_ids` query parameters. */
+  private parseCartItemIds(raw?: string | string[]) {
+    if (raw === undefined) return undefined;
+    const ids = [
+      ...new Set(
+        (Array.isArray(raw) ? raw : [raw])
+          .flatMap((value) => String(value).split(','))
+          .map((id) => id.trim())
+          .filter(Boolean),
+      ),
+    ];
+    if (!ids.length) {
+      throw new BadRequestException(
+        'cart_item_ids must contain at least one cart item id',
+      );
+    }
+    return ids;
+  }
+
+  /** Narrows the cart to the requested items; every id must still exist. */
+  private selectCartItems<T extends { id: string }>(
+    items: T[],
+    ids?: string[],
+  ): T[] {
+    if (!ids) return items;
+    const byId = new Map(items.map((item) => [item.id, item]));
+    const selected = ids.map((id) => byId.get(id));
+    if (selected.some((item) => !item)) {
+      throw new BadRequestException(
+        'Some selected items are no longer in your cart. Refresh and try again.',
+      );
+    }
+    return selected as T[];
+  }
+
+  private deliveryFee() {
+    const configured = Number(process.env.DELIVERY_FEE ?? 0);
+    return Number.isFinite(configured) ? configured : 0;
   }
 
   async listForUser(
@@ -680,12 +861,43 @@ export class OrderService implements OnModuleInit, OnModuleDestroy {
 
   private async restock(
     tx: Prisma.TransactionClient,
-    items: Array<{ product_id: string | null; item_quantity: string }>,
+    items: Array<{
+      product_id: string | null;
+      item_quantity: string;
+      item_selected_size?: string | null;
+    }>,
   ) {
     for (const item of items) {
       const quantity = Number(item.item_quantity);
       if (!item.product_id || !Number.isFinite(quantity) || quantity <= 0) {
         continue;
+      }
+      if (item.item_selected_size) {
+        const product = await tx.product.findUnique({
+          where: { id: item.product_id },
+          select: { size_stocks: true },
+        });
+        const entries = product ? sizeStocksOf(product) : [];
+        if (entries.length) {
+          const entry = findSizeStock(entries, item.item_selected_size);
+          // `stock` is the sum of the sizes; a size the seller has since
+          // removed no longer exists, so nothing is returned to the catalog.
+          if (entry) {
+            await tx.product.updateMany({
+              where: { id: item.product_id },
+              data: {
+                stock: { increment: quantity },
+                size_stocks: {
+                  updateMany: {
+                    where: { size: entry.size },
+                    data: { stock: { increment: quantity } },
+                  },
+                },
+              },
+            });
+          }
+          continue;
+        }
       }
       // updateMany tolerates products that were deleted after the order.
       await tx.product.updateMany({

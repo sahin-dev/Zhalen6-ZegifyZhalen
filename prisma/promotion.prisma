@@ -39,6 +39,8 @@ model Payment {
   provider            String                 @default("stripe")
   provider_payment_id String?                @unique
   provider_refund_id  String?                @unique
+  /// StripeConfig the PaymentIntent was created under (null = "env").
+  stripe_config_id    String?
   order_id            String?                @unique
   promotion_id        String?                @unique
   user                User                   @relation(fields: [user_id], references: [id], onDelete: Restrict)

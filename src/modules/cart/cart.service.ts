@@ -6,6 +6,11 @@ import {
 import { PrismaService } from '../../prisma/prisma.service';
 import { AddToCartDto } from './dto/add-to-cart.dto';
 import type { Prisma } from '../../../generated/prisma/client';
+import {
+  assertSizeStockAvailable,
+  resolveProductSize,
+  sizeStocksOf,
+} from '../product/size-stock';
 
 type CartWithProducts = Prisma.CartGetPayload<{
   include: { cart_items: { include: { product: true } } };
@@ -38,10 +43,8 @@ export class CartService {
       throw new NotFoundException('Product not found or not available');
     if (product.stock < dto.quantity)
       throw new BadRequestException('Requested quantity is not available');
-    const selectedSize = this.resolveSelectedSize(
-      product.sizes,
-      dto.selected_size,
-    );
+    const selectedSize = resolveProductSize(product, dto.selected_size);
+    assertSizeStockAvailable(product, selectedSize, dto.quantity);
 
     const cart = await this.prisma.cart.upsert({
       where: { user_id: userId },
@@ -60,6 +63,7 @@ export class CartService {
     const nextQuantity = (existing?.quantity ?? 0) + dto.quantity;
     if (nextQuantity > product.stock)
       throw new BadRequestException('Requested quantity is not available');
+    assertSizeStockAvailable(product, selectedSize, nextQuantity);
 
     await this.prisma.cartItem.upsert({
       where: {
@@ -84,6 +88,7 @@ export class CartService {
     const item = await this.getOwnedItem(userId, itemId);
     if (quantity > item.product.stock)
       throw new BadRequestException('Requested quantity is not available');
+    assertSizeStockAvailable(item.product, item.selected_size, quantity);
     await this.prisma.cartItem.update({
       where: { id: itemId },
       data: { quantity },
@@ -121,7 +126,7 @@ export class CartService {
       product_id: item.product_id,
       quantity: item.quantity,
       selected_size: item.selected_size,
-      product: item.product,
+      product: { ...item.product, size_stocks: sizeStocksOf(item.product) },
       line_total: Number((item.quantity * item.product.price).toFixed(2)),
     }));
     return {
@@ -133,21 +138,5 @@ export class CartService {
       ),
       updatedAt: cart.updatedAt,
     };
-  }
-
-  private resolveSelectedSize(available: string, requested?: string) {
-    const sizes = available
-      .split(/[,|/]/)
-      .map((size) => size.trim())
-      .filter(Boolean);
-    if (!sizes.length) return '';
-    const selected = requested?.trim() || sizes[0];
-    const match = sizes.find(
-      (size) => size.toLowerCase() === selected.toLowerCase(),
-    );
-    if (!match) {
-      throw new BadRequestException('Selected size is not available');
-    }
-    return match;
   }
 }

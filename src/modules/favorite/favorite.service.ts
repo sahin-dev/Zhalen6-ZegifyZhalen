@@ -2,6 +2,7 @@ import { Injectable, NotFoundException } from '@nestjs/common';
 import { PaginationQueryDto, PaginatedResponseDto } from '../../common/dtos';
 import { PaginationService } from '../../common/services/pagination.service';
 import { PrismaService } from '../../prisma/prisma.service';
+import { sizeStocksOf } from '../product/size-stock';
 
 const favoriteProductRelations = {
   brand: true,
@@ -30,7 +31,12 @@ export class FavoriteService {
       update: {},
       create: { user_id: userId, product_id: productId },
     });
-    return { ...product, is_favorite: true, favorited_at: favorite.createdAt };
+    return {
+      ...product,
+      size_stocks: sizeStocksOf(product),
+      is_favorite: true,
+      favorited_at: favorite.createdAt,
+    };
   }
 
   async remove(userId: string, productId: string) {
@@ -63,6 +69,7 @@ export class FavoriteService {
     return new PaginatedResponseDto(
       favorites.map((favorite) => ({
         ...favorite.product,
+        size_stocks: sizeStocksOf(favorite.product),
         is_favorite: true,
         favorited_at: favorite.createdAt,
       })),

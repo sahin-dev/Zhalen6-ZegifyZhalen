@@ -1,17 +1,20 @@
 model Product {
-  id                        String   @id @default(uuid()) @map("_id")
+  id                        String      @id @default(uuid()) @map("_id")
   title                     String
   description               String
   image_urls                String[]
   price                     Float
   sizes                     String
-  is_published              Boolean  @default(true)
-  is_featured               Boolean  @default(false)
-  is_exclusive              Boolean  @default(false)
+  /// Per-size stock. Empty = legacy free-text `sizes` with a total `stock`;
+  /// non-empty = the server derives `sizes` and `stock` from these entries.
+  size_stocks               SizeStock[]
+  is_published              Boolean     @default(true)
+  is_featured               Boolean     @default(false)
+  is_exclusive              Boolean     @default(false)
   verification_document_url String?
-  stock                     Int      @default(0)
-  average_rating            Float    @default(0)
-  review_count              Int      @default(0)
+  stock                     Int         @default(0)
+  average_rating            Float       @default(0)
+  review_count              Int         @default(0)
   brand_id                  String
   category_id               String
   seller_id                 String
@@ -35,6 +38,11 @@ model Product {
   @@index([is_published, is_featured])
   @@index([is_published, is_exclusive])
   @@map("products")
+}
+
+type SizeStock {
+  size  String
+  stock Int
 }
 
 model Favorite {

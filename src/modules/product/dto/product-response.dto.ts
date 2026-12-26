@@ -10,6 +10,8 @@ export class ProductResponseDto {
   is_exclusive: boolean;
   verification_document_url?: string | null;
   stock: number;
+  /** Per-size stock; [] for products without per-size tracking. */
+  size_stocks: ProductSizeStockDto[];
   average_rating: number;
   review_count: number;
   favorite_count?: number;
@@ -27,6 +29,11 @@ export class ProductResponseDto {
   favorited_at?: Date;
   createdAt: Date;
   updatedAt: Date;
+}
+
+export class ProductSizeStockDto {
+  size: string;
+  stock: number;
 }
 
 export class ProductSellerDto {

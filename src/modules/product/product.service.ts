@@ -1,4 +1,5 @@
 import {
+  BadRequestException,
   ForbiddenException,
   HttpException,
   Injectable,
@@ -14,7 +15,13 @@ import { UpdateProductDto } from './dto/update-product.dto';
 import { ProductResponseDto } from './dto/product-response.dto';
 import { ProductQueryDto } from './dto/product-query.dto';
 import type { Prisma, Product } from '../../../generated/prisma/client';
-import Stripe from 'stripe';
+import { StripeClientService } from '../stripe-config/stripe-client.service';
+import {
+  deriveFromSizeStocks,
+  normalizeSizeStocks,
+  PER_SIZE_STOCK_UPDATE_MESSAGE,
+  sizeStocksOf,
+} from './size-stock';
 
 const productRelations = {
   brand: true,
@@ -72,6 +79,7 @@ export class ProductService {
   constructor(
     private prisma: PrismaService,
     private paginationService: PaginationService,
+    private stripeClients: StripeClientService,
   ) {}
 
   async createProduct(
@@ -80,14 +88,23 @@ export class ProductService {
   ): Promise<ProductResponseDto> {
     await this.assertApprovedSeller(sellerId);
     try {
+      await this.assertSellerCanUseBrand(createProductDto.brand_id, sellerId);
+      const sizeStocks = normalizeSizeStocks(
+        createProductDto.size_stocks ?? [],
+      );
+      // Per-size products derive `sizes` and `stock` from their entries.
+      const { sizes, stock } = sizeStocks.length
+        ? deriveFromSizeStocks(sizeStocks)
+        : { sizes: createProductDto.sizes, stock: createProductDto.stock };
       const product = await this.prisma.product.create({
         data: {
           title: createProductDto.title,
           description: createProductDto.description,
           image_urls: createProductDto.image_urls,
           price: createProductDto.price,
-          sizes: createProductDto.sizes,
-          stock: createProductDto.stock,
+          sizes,
+          stock,
+          size_stocks: sizeStocks,
           is_featured: createProductDto.is_featured ?? false,
           is_exclusive: createProductDto.is_exclusive ?? false,
           is_published: true,
@@ -111,7 +128,10 @@ export class ProductService {
     role: string,
   ): Promise<ProductResponseDto> {
     try {
-      await this.assertCanManage(id, userId, role);
+      const existing = await this.assertCanManage(id, userId, role);
+      if (role === 'SELLER' && updateProductDto.brand_id !== undefined) {
+        await this.assertSellerCanUseBrand(updateProductDto.brand_id, userId);
+      }
       const product = await this.prisma.product.update({
         where: { id },
         data: {
@@ -119,8 +139,7 @@ export class ProductService {
           description: updateProductDto.description,
           image_urls: updateProductDto.image_urls,
           price: updateProductDto.price,
-          sizes: updateProductDto.sizes,
-          stock: updateProductDto.stock,
+          ...this.stockUpdate(existing, updateProductDto),
           is_featured: updateProductDto.is_featured,
           is_exclusive: updateProductDto.is_exclusive,
           verification_document_url: updateProductDto.verification_document_url,
@@ -462,6 +481,7 @@ export class ProductService {
       is_exclusive: product.is_exclusive,
       verification_document_url: product.verification_document_url,
       stock: product.stock,
+      size_stocks: sizeStocksOf(product),
       average_rating: product.average_rating,
       review_count: product.review_count,
       favorite_count:
@@ -499,6 +519,47 @@ export class ProductService {
     if (role === 'SELLER' && product.seller_id !== userId) {
       throw new ForbiddenException('You can only manage your own products');
     }
+    return product;
+  }
+
+  /** Sellers may list under their own brands or platform (unowned) brands. */
+  private async assertSellerCanUseBrand(brandId: string, sellerId: string) {
+    const brand = await this.prisma.brand.findUnique({
+      where: { id: brandId },
+      select: { seller_id: true },
+    });
+    if (!brand) throw new NotFoundException('Brand not found');
+    if (brand.seller_id != null && brand.seller_id !== sellerId) {
+      throw new ForbiddenException(
+        'You can only list products under your own brands',
+      );
+    }
+  }
+
+  /**
+   * `sizes`/`stock` changes for an update. Non-empty `size_stocks` switches
+   * to (or stays on) per-size tracking and derives both fields; `[]` turns
+   * it off and keeps the request's or the current `sizes`/`stock`.
+   */
+  private stockUpdate(
+    existing: Pick<Product, 'size_stocks'>,
+    dto: UpdateProductDto,
+  ): Pick<Prisma.ProductUpdateInput, 'sizes' | 'stock' | 'size_stocks'> {
+    if (dto.size_stocks !== undefined) {
+      const sizeStocks = normalizeSizeStocks(dto.size_stocks);
+      if (sizeStocks.length) {
+        return { ...deriveFromSizeStocks(sizeStocks), size_stocks: sizeStocks };
+      }
+      return { sizes: dto.sizes, stock: dto.stock, size_stocks: [] };
+    }
+    if (sizeStocksOf(existing).length) {
+      if (dto.stock !== undefined) {
+        throw new BadRequestException(PER_SIZE_STOCK_UPDATE_MESSAGE);
+      }
+      // `sizes` is derived from the per-size entries; keep it in sync.
+      return {};
+    }
+    return { sizes: dto.sizes, stock: dto.stock };
   }
 
   private handleFailure(error: unknown, action: string): never {
@@ -518,15 +579,30 @@ export class ProductService {
       );
     }
     const seller = await this.prisma.user.findUnique({
-      where: { id: sellerId }, select: { stripe_account_id: true },
+      where: { id: sellerId },
+      select: { stripe_account_id: true, stripe_config_id: true },
     });
-    if (!seller?.stripe_account_id || !process.env.STRIPE_SECRET_KEY) {
-      throw new ForbiddenException('Complete Stripe onboarding before managing products');
+    const active = await this.stripeClients.findActiveConfig();
+    if (!seller?.stripe_account_id || !active) {
+      throw new ForbiddenException(
+        'Complete Stripe onboarding before managing products',
+      );
     }
-    const stripe = new Stripe(process.env.STRIPE_SECRET_KEY);
+    if (this.stripeClients.resolveId(seller.stripe_config_id) !== active.id) {
+      throw new ForbiddenException(
+        'Reconnect your Stripe account before managing products',
+      );
+    }
+    const stripe = this.stripeClients.clientFor(active);
     const account = await stripe.accounts.retrieve(seller.stripe_account_id);
-    if (!account.details_submitted || !account.charges_enabled || !account.payouts_enabled) {
-      throw new ForbiddenException('Complete Stripe onboarding before managing products');
+    if (
+      !account.details_submitted ||
+      !account.charges_enabled ||
+      !account.payouts_enabled
+    ) {
+      throw new ForbiddenException(
+        'Complete Stripe onboarding before managing products',
+      );
     }
   }
 

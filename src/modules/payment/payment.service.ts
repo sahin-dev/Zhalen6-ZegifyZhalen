@@ -20,6 +20,7 @@ import { PrismaService } from '../../prisma/prisma.service';
 import { Prisma } from '../../../generated/prisma/client';
 import type { PromotionPlan } from '../../../generated/prisma/enums';
 import { notifyOrderUpdate, shortOrderId } from '../order/order-notifications';
+import { StripeClientService } from '../stripe-config/stripe-client.service';
 
 const ZERO_DECIMAL_CURRENCIES = new Set([
   'bif',
@@ -92,22 +93,53 @@ function isTransientGoogleError(error: unknown) {
   return status === undefined || status === 429 || status >= 500;
 }
 
+/**
+ * Promotions a verified store purchase may still activate: pending ones, and
+ * unpaid ones that were cancelled (payment timeout or by the seller) before
+ * they ever started. A store charge that lands late must not be lost.
+ */
+const STORE_PAYABLE_PROMOTION: Prisma.PromotionSubscriptionWhereInput = {
+  OR: [
+    { status: 'PENDING_PAYMENT' },
+    { status: 'CANCELLED', startsAt: null },
+    { status: 'CANCELLED', startsAt: { isSet: false } },
+  ],
+};
+
+function awaitsStorePayment(promotion: {
+  status: string;
+  startsAt?: Date | null;
+}) {
+  return (
+    promotion.status === 'PENDING_PAYMENT' ||
+    (promotion.status === 'CANCELLED' && !promotion.startsAt)
+  );
+}
+
 function productIdsForPlan(table: Record<string, string>, plan: string) {
   return Object.keys(table).filter((productId) => table[productId] === plan);
 }
 
 @Injectable()
 export class PaymentService {
-  private readonly stripe?: Stripe;
   private readonly logger = new Logger(PaymentService.name);
 
   constructor(
     private readonly prisma: PrismaService,
+    private readonly stripeClients: StripeClientService,
     @Optional()
     private readonly firebaseMessaging?: FirebaseMessagingProvider,
-  ) {
-    const secretKey = process.env.STRIPE_SECRET_KEY?.trim();
-    if (secretKey) this.stripe = new Stripe(secretKey);
+  ) {}
+
+  /** What the apps need to show Stripe's payment sheet for new payments. */
+  async publicStripeConfig() {
+    const config = await this.stripeClients.findActiveConfig();
+    return {
+      enabled: Boolean(config),
+      publishable_key: config?.publishable_key ?? null,
+      currency: config?.currency ?? null,
+      livemode: config?.livemode ?? null,
+    };
   }
 
   async createOrderIntent(userId: string, orderId: string) {
@@ -139,7 +171,7 @@ export class PaymentService {
       transactionId,
     );
     if (confirmed) return confirmed;
-    if (promotion.status !== 'PENDING_PAYMENT')
+    if (!awaitsStorePayment(promotion))
       throw new BadRequestException('Promotion is not awaiting payment');
     const verified = await this.getAppleTransaction(transactionId);
     if (
@@ -184,7 +216,7 @@ export class PaymentService {
       tokenKey,
     );
     if (confirmed) return confirmed;
-    if (promotion.status !== 'PENDING_PAYMENT')
+    if (!awaitsStorePayment(promotion))
       throw new BadRequestException('Promotion is not awaiting payment');
     const packageName = process.env.GOOGLE_PLAY_PACKAGE_NAME;
     if (!packageName || !process.env.GOOGLE_PLAY_SERVICE_ACCOUNT_JSON)
@@ -509,7 +541,7 @@ export class PaymentService {
             where: {
               id: promotionId,
               plan: plan as PromotionPlan,
-              status: 'PENDING_PAYMENT',
+              ...STORE_PAYABLE_PROMOTION,
             },
           });
           if (promotion) {
@@ -726,7 +758,7 @@ export class PaymentService {
       where: {
         id: promotionId,
         plan: plan as PromotionPlan,
-        status: 'PENDING_PAYMENT',
+        ...STORE_PAYABLE_PROMOTION,
         ...(obfuscatedProfileId && obfuscatedAccountId
           ? { seller_id: obfuscatedAccountId }
           : {}),
@@ -824,10 +856,7 @@ export class PaymentService {
       if (!current || !promotion) return;
       // Confirmation and notification both land here; the first one wins.
       if (current.status === 'SUCCEEDED') return;
-      if (
-        current.status !== 'PENDING' ||
-        promotion.status !== 'PENDING_PAYMENT'
-      ) {
+      if (current.status !== 'PENDING' || !awaitsStorePayment(promotion)) {
         throw new BadRequestException('Promotion purchase is not pending');
       }
 
@@ -855,8 +884,7 @@ export class PaymentService {
     purpose: 'ORDER',
     target: PaymentTarget,
   ) {
-    const stripe = this.requireStripe();
-    const currency = this.getCurrency();
+    const { config, stripe } = await this.stripeClients.getActive();
 
     // Unique target columns plus Stripe's idempotency key make retries safe.
     const payment = await this.prisma.payment.upsert({
@@ -866,8 +894,9 @@ export class PaymentService {
         user_id: userId,
         purpose,
         amount,
-        currency,
+        currency: config.currency,
         order_id: target.orderId,
+        stripe_config_id: config.id,
       },
     });
     const minorAmount = this.toMinorUnits(payment.amount, payment.currency);
@@ -880,7 +909,24 @@ export class PaymentService {
     }
 
     let intent: Stripe.PaymentIntent | undefined;
-    if (payment.provider_payment_id) {
+    const paymentConfigId = this.stripeClients.resolveId(
+      payment.stripe_config_id,
+    );
+    if (payment.provider_payment_id && paymentConfigId !== config.id) {
+      // The intent was opened on a platform that is no longer active; the
+      // apps now carry the new platform's publishable key, so start over.
+      const previous = await this.stripeClients.forConfig(paymentConfigId);
+      const stale = await previous.paymentIntents.retrieve(
+        payment.provider_payment_id,
+      );
+      if (stale.status === 'succeeded') {
+        await this.fulfillPaymentIntent(stale);
+        throw new BadRequestException('Payment has already succeeded');
+      }
+      if (stale.status !== 'canceled') {
+        await previous.paymentIntents.cancel(stale.id);
+      }
+    } else if (payment.provider_payment_id) {
       intent = await stripe.paymentIntents.retrieve(
         payment.provider_payment_id,
       );
@@ -895,11 +941,12 @@ export class PaymentService {
             data: { status: 'PENDING' },
           });
         }
-        return this.intentResponse(payment.id, intent);
+        return this.intentResponse(payment.id, intent, config);
       }
     }
 
-    const previousIntentId = intent?.id;
+    // Superseded by a cancelled intent or by one on a retired platform.
+    const previousIntentId = intent?.id ?? payment.provider_payment_id;
     intent = await stripe.paymentIntents.create(
       {
         amount: minorAmount,
@@ -922,12 +969,20 @@ export class PaymentService {
 
     await this.prisma.payment.update({
       where: { id: payment.id },
-      data: { provider_payment_id: intent.id, status: 'PENDING' },
+      data: {
+        provider_payment_id: intent.id,
+        status: 'PENDING',
+        stripe_config_id: config.id,
+      },
     });
-    return this.intentResponse(payment.id, intent);
+    return this.intentResponse(payment.id, intent, config);
   }
 
-  private intentResponse(paymentId: string, intent: Stripe.PaymentIntent) {
+  private intentResponse(
+    paymentId: string,
+    intent: Stripe.PaymentIntent,
+    config: { publishable_key: string | null },
+  ) {
     if (!intent.client_secret) {
       throw new BadRequestException('Stripe did not return a client secret');
     }
@@ -937,24 +992,29 @@ export class PaymentService {
       status: intent.status,
       amount: intent.amount,
       currency: intent.currency,
+      publishable_key: config.publishable_key,
     };
   }
 
   async handleWebhook(rawBody?: Buffer, signature?: string) {
-    const stripe = this.requireStripe();
-    const webhookSecret = process.env.STRIPE_WEBHOOK_SECRET?.trim();
-    if (!webhookSecret) {
+    // Each platform (active or retired) signs its events with its own secret.
+    const candidates = await this.stripeClients.webhookCandidates();
+    if (!candidates.length) {
       throw new BadRequestException('Stripe webhook is not configured');
     }
     if (!rawBody) throw new BadRequestException('Missing raw webhook body');
     if (!signature) throw new UnauthorizedException('Missing Stripe signature');
 
-    let event: Stripe.Event;
-    try {
-      event = stripe.webhooks.constructEvent(rawBody, signature, webhookSecret);
-    } catch {
-      throw new UnauthorizedException('Invalid Stripe signature');
+    let event: Stripe.Event | undefined;
+    for (const { stripe, secret } of candidates) {
+      try {
+        event = stripe.webhooks.constructEvent(rawBody, signature, secret);
+        break;
+      } catch {
+        /* Signed by another platform's secret, or forged. */
+      }
     }
+    if (!event) throw new UnauthorizedException('Invalid Stripe signature');
 
     switch (event.type) {
       case 'payment_intent.succeeded':
@@ -1054,7 +1114,7 @@ export class PaymentService {
     ) {
       return;
     }
-    const stripe = this.requireStripe();
+    const stripe = await this.stripeClients.forConfig(payment.stripe_config_id);
 
     const intent = await stripe.paymentIntents.retrieve(
       payment.provider_payment_id,
@@ -1115,15 +1175,25 @@ export class PaymentService {
     const seller = await this.prisma.user.findUnique({
       where: { id: sellerIds[0]! },
     });
-    if (!seller?.stripe_account_id || seller.deletedAt) {
+    if (!seller || seller.deletedAt) {
       throw new BadRequestException('Seller has no connected Stripe account');
     }
-    const stripe = this.requireStripe();
-    const account = await stripe.accounts.retrieve(seller.stripe_account_id);
+    // The charge can only fund a transfer on the platform it was made on.
+    const configId = this.stripeClients.resolveId(
+      order.payment.stripe_config_id,
+    );
+    const destination = await this.transferDestination(seller, configId);
+    if (!destination) {
+      throw new BadRequestException(
+        'Seller has no connected Stripe account on the platform this order was paid with',
+      );
+    }
+    const stripe = await this.stripeClients.forConfig(configId);
+    const account = await stripe.accounts.retrieve(destination.accountId);
     if (
       !account.details_submitted ||
-      !account.charges_enabled ||
-      !account.payouts_enabled
+      !account.payouts_enabled ||
+      (destination.current && !account.charges_enabled)
     ) {
       throw new BadRequestException('Seller Stripe account is not ready');
     }
@@ -1180,7 +1250,8 @@ export class PaymentService {
       create: {
         order_id: orderId,
         seller_id: seller.id,
-        stripe_account_id: seller.stripe_account_id,
+        stripe_account_id: destination.accountId,
+        stripe_config_id: configId,
         charge_id: charge.id,
         currency: order.payment.currency,
         subtotal_minor: subtotalMinor,
@@ -1193,7 +1264,7 @@ export class PaymentService {
     if (
       record.status !== 'PENDING' ||
       record.charge_id !== charge.id ||
-      record.stripe_account_id !== seller.stripe_account_id
+      record.stripe_account_id !== destination.accountId
     ) {
       throw new BadRequestException(
         'Existing seller transfer conflicts with this order',
@@ -1208,7 +1279,7 @@ export class PaymentService {
       const existing = prior.data.find(
         (transfer) =>
           transfer.metadata?.order_id === orderId &&
-          transfer.destination === seller.stripe_account_id,
+          transfer.destination === destination.accountId,
       );
       const transfer =
         existing ??
@@ -1254,7 +1325,7 @@ export class PaymentService {
     });
     if (!record || record.status === 'REVERSED') return record;
     if (!record.transfer_id) return record;
-    const stripe = this.requireStripe();
+    const stripe = await this.stripeClients.forConfig(record.stripe_config_id);
     await this.prisma.sellerTransfer.update({
       where: { id: record.id },
       data: { status: 'REVERSAL_PENDING' },
@@ -1321,7 +1392,6 @@ export class PaymentService {
   }
 
   async refundOrder(orderId: string) {
-    const stripe = this.requireStripe();
     const payment = await this.prisma.payment.findFirst({
       where: {
         order_id: orderId,
@@ -1333,6 +1403,7 @@ export class PaymentService {
         'No successful payment exists for this order',
       );
     }
+    const stripe = await this.stripeClients.forConfig(payment.stripe_config_id);
 
     let refund: Stripe.Refund | undefined;
     if (payment.provider_refund_id) {
@@ -1426,19 +1497,32 @@ export class PaymentService {
     }
   }
 
-  private requireStripe() {
-    if (!this.stripe) {
-      throw new BadRequestException('Stripe is not configured');
+  /**
+   * The seller's account on the given platform: the linked one, or the one
+   * that was disconnected when the platform changed (it still receives the
+   * transfers of orders paid before the change and pays them out daily).
+   */
+  private async transferDestination(
+    seller: {
+      id: string;
+      stripe_account_id: string | null;
+      stripe_config_id: string | null;
+    },
+    configId: string,
+  ) {
+    if (
+      seller.stripe_account_id &&
+      this.stripeClients.resolveId(seller.stripe_config_id) === configId
+    ) {
+      return { accountId: seller.stripe_account_id, current: true };
     }
-    return this.stripe;
-  }
-
-  private getCurrency() {
-    const currency = process.env.STRIPE_CURRENCY?.trim().toLowerCase() || 'usd';
-    if (!/^[a-z]{3}$/.test(currency)) {
-      throw new BadRequestException('Invalid Stripe currency configuration');
-    }
-    return currency;
+    const archived = await this.prisma.stripeAccountRemoval.findFirst({
+      where: { seller_id: seller.id, stripe_config_id: configId },
+      orderBy: { createdAt: 'desc' },
+    });
+    return archived
+      ? { accountId: archived.stripe_account_id, current: false }
+      : undefined;
   }
 
   private toMinorUnits(amount: number, currency: string) {

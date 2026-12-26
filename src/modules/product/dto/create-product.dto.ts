@@ -1,4 +1,7 @@
+import { Type } from 'class-transformer';
 import {
+  ArrayMaxSize,
+  ArrayUnique,
   IsArray,
   IsBoolean,
   IsInt,
@@ -8,7 +11,13 @@ import {
   IsUrl,
   IsUUID,
   Min,
+  ValidateIf,
+  ValidateNested,
 } from 'class-validator';
+import { SizeStockDto } from './size-stock.dto';
+
+const hasSizeStocks = (dto: { size_stocks?: unknown[] }) =>
+  Array.isArray(dto.size_stocks) && dto.size_stocks.length > 0;
 
 export class CreateProductDto {
   @IsString()
@@ -21,12 +30,27 @@ export class CreateProductDto {
   @IsNumber()
   @Min(1)
   price: number;
+  /** Ignored (derived) when `size_stocks` is non-empty. */
+  @ValidateIf((dto: CreateProductDto) => !hasSizeStocks(dto))
   @IsString()
   sizes: string;
 
+  /** Ignored (derived as the sum) when `size_stocks` is non-empty. */
+  @ValidateIf((dto: CreateProductDto) => !hasSizeStocks(dto))
   @IsInt()
   @Min(0)
   stock: number;
+
+  /** Per-size stock; non-empty switches the product to per-size tracking. */
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(50)
+  @ValidateNested({ each: true })
+  @Type(() => SizeStockDto)
+  @ArrayUnique((entry: SizeStockDto) =>
+    typeof entry?.size === 'string' ? entry.size.trim().toLowerCase() : entry,
+  )
+  size_stocks?: SizeStockDto[];
 
   @IsOptional()
   @IsBoolean()

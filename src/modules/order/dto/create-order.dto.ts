@@ -1,4 +1,17 @@
-import { IsIn, IsOptional, IsString } from 'class-validator';
+import { Type } from 'class-transformer';
+import {
+  ArrayNotEmpty,
+  ArrayUnique,
+  IsArray,
+  IsIn,
+  IsInt,
+  IsNotEmpty,
+  IsOptional,
+  IsString,
+  IsUUID,
+  MaxLength,
+  Min,
+} from 'class-validator';
 import { PaginationQueryDto } from '../../../common/dtos';
 
 const ORDER_STATUSES = [
@@ -21,6 +34,51 @@ export class OrderQueryDto extends PaginationQueryDto {
 export class CreateOrderDto {
   @IsString()
   delivery_address: string;
+
+  /**
+   * Optional subset of the caller's cart to order. Only these items are
+   * ordered and removed from the cart; omit it to check out the whole cart.
+   */
+  @IsOptional()
+  @IsArray()
+  @ArrayNotEmpty()
+  @ArrayUnique()
+  @IsString({ each: true })
+  @IsNotEmpty({ each: true })
+  cart_item_ids?: string[];
+}
+
+/** Orders one product directly, without touching the cart. */
+export class BuyNowDto {
+  @IsUUID()
+  product_id: string;
+
+  @IsInt()
+  @Min(1)
+  quantity: number;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(50)
+  selected_size?: string;
+
+  @IsString()
+  delivery_address: string;
+}
+
+export class BuyNowQuoteQueryDto {
+  @IsUUID()
+  product_id: string;
+
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  quantity: number;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(50)
+  selected_size?: string;
 }
 
 export class UpdateOrderStatusDto {

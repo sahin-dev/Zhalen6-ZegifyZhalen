@@ -13,6 +13,14 @@ jest.mock('stripe', () => ({
 import { ForbiddenException, NotFoundException } from '@nestjs/common';
 import { PaginationService } from '../../common/services/pagination.service';
 import { ProductService } from './product.service';
+import Stripe from 'stripe';
+
+// Active platform "env"; sellers without a stripe_config_id belong to it.
+const stripeClients = {
+  findActiveConfig: jest.fn().mockResolvedValue({ id: 'env' }),
+  resolveId: (id?: string | null) => id || 'env',
+  clientFor: () => new (Stripe as unknown as new (key: string) => unknown)('sk_test_example'),
+} as never;
 
 describe('ProductService', () => {
   type ProductWhere = {
@@ -56,6 +64,7 @@ describe('ProductService', () => {
     const service = new ProductService(
       prisma as never,
       new PaginationService(),
+      stripeClients,
     );
 
     await expect(
@@ -93,6 +102,7 @@ describe('ProductService', () => {
     const service = new ProductService(
       prisma as never,
       new PaginationService(),
+      stripeClients,
     );
 
     const result = await service.createProduct('seller-id', {
@@ -135,6 +145,7 @@ describe('ProductService', () => {
     const service = new ProductService(
       prisma as never,
       new PaginationService(),
+      stripeClients,
     );
 
     await service.getAllProducts({
@@ -164,6 +175,7 @@ describe('ProductService', () => {
     const service = new ProductService(
       prisma as never,
       new PaginationService(),
+      stripeClients,
     );
 
     await expect(service.getProductById('missing')).rejects.toBeInstanceOf(
@@ -181,6 +193,7 @@ describe('ProductService', () => {
     const service = new ProductService(
       prisma as never,
       new PaginationService(),
+      stripeClients,
     );
 
     await service.getProductsBySeller('seller-id', { page: 1, limit: 20 });
@@ -205,6 +218,7 @@ describe('ProductService', () => {
     const service = new ProductService(
       prisma as never,
       new PaginationService(),
+      stripeClients,
     );
 
     await service.getProductsBySeller(
@@ -232,6 +246,7 @@ describe('ProductService', () => {
     const service = new ProductService(
       prisma as never,
       new PaginationService(),
+      stripeClients,
     );
 
     await expect(
@@ -252,6 +267,7 @@ describe('ProductService', () => {
     const service = new ProductService(
       prisma as never,
       new PaginationService(),
+      stripeClients,
     );
 
     await service.getProductsByCategory('category-id', {
@@ -295,6 +311,7 @@ describe('ProductService', () => {
     const service = new ProductService(
       prisma as never,
       new PaginationService(),
+      stripeClients,
     );
 
     const result = await service.getExclusiveProducts({ page: 1, limit: 10 });
@@ -340,6 +357,7 @@ describe('ProductService', () => {
     const service = new ProductService(
       prisma as never,
       new PaginationService(),
+      stripeClients,
     );
 
     const result = await service.getFeaturedProducts({ page: 1, limit: 10 });
@@ -372,6 +390,7 @@ describe('ProductService', () => {
     const service = new ProductService(
       prisma as never,
       new PaginationService(),
+      stripeClients,
     );
 
     await expect(
@@ -400,6 +419,7 @@ describe('ProductService', () => {
     const service = new ProductService(
       prisma as never,
       new PaginationService(),
+      stripeClients,
     );
 
     await expect(
